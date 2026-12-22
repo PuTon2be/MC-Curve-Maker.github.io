@@ -1,0 +1,1678 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>Minecraft 曲線ジェネレーター</title>
+  <style>
+    :root {
+      --bg-dark: #1e1e1e;
+      --panel-bg: #2a2a2e;
+      --border: #3f3f46;
+      --accent: #34d399;
+      --accent-hover: #10b981;
+      --text: #f4f4f5;
+      --text-muted: #a1a1aa;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { display: flex; height: 100vh; background: var(--bg-dark); color: var(--text); overflow: hidden; }
+
+    #sidebar {
+      width: 340px;
+      background: var(--panel-bg);
+      border-right: 1px solid var(--border);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow-y: auto;
+      z-index: 10;
+    }
+    h1 { font-size: 16px; color: var(--accent); margin-bottom: 2px; }
+    .section { background: #222226; padding: 11px; border-radius: 6px; border: 1px solid var(--border); }
+    .section-title { font-size: 11px; font-weight: bold; color: var(--text-muted); margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.05em; }
+    .row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+    .row:last-child { margin-bottom: 0; }
+    label { font-size: 12px; flex: 1; color: #d4d4d8; }
+    input[type="number"], select {
+      width: 74px; background: #18181b; border: 1px solid var(--border); color: var(--text);
+      padding: 4px 6px; border-radius: 4px; font-size: 12px;
+    }
+    select { width: 155px; }
+    input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+
+    button {
+      background: #3f3f46; color: var(--text); border: none; padding: 5px 8px;
+      border-radius: 4px; font-size: 11px; cursor: pointer; transition: 0.15s;
+    }
+    button:hover { background: #52525b; }
+    button.copied { background: var(--accent); color: #064e3b; font-weight: bold; }
+    button.mode-btn { flex: 1; padding: 6px 4px; font-size: 11px; border: 1px solid transparent; }
+    button.mode-btn.active { background: var(--accent); color: #064e3b; font-weight: bold; }
+    button.mode-btn.active-start { background: #3b82f6; color: #fff; font-weight: bold; }
+    button.mode-btn.active-end { background: #ef4444; color: #fff; font-weight: bold; }
+
+    .split-box {
+      background: #18181b; border: 1px solid var(--border); border-radius: 4px;
+      padding: 7px 8px; font-size: 11px; line-height: 1.5; color: #e4e4e7;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      word-break: break-all; max-height: 92px; overflow-y: auto;
+    }
+    .split-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+    .split-meta { font-size: 10px; color: var(--text-muted); }
+
+    .credit-footer {
+      margin-top: auto;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+      font-size: 10px;
+      color: var(--text-muted);
+      line-height: 1.5;
+      text-align: center;
+    }
+
+    #canvas-container { flex: 1; position: relative; cursor: grab; touch-action: none; }
+    #canvas-container:active { cursor: grabbing; }
+    #canvas-container.draw-mode { cursor: crosshair; }
+    canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+
+    #context-menu {
+      position: absolute;
+      display: none;
+      min-width: 175px;
+      background: #27272a;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+      padding: 6px;
+      z-index: 100;
+      flex-direction: column;
+      gap: 4px;
+    }
+    #context-menu .ctx-header {
+      font-size: 11px;
+      font-weight: bold;
+      color: var(--text-muted);
+      padding: 4px 8px 6px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 2px;
+      font-variant-numeric: tabular-nums;
+    }
+    #context-menu button {
+      width: 100%;
+      text-align: left;
+      background: transparent;
+      padding: 7px 8px;
+      border-radius: 4px;
+      font-size: 12px;
+      color: var(--text);
+    }
+    #context-menu button:hover { background: #3f3f46; }
+    #context-menu button.danger { color: #f87171; }
+    #context-menu button.danger:hover { background: rgba(239, 68, 68, 0.2); }
+
+    #hud {
+      position: absolute; bottom: 16px; left: 42px;
+      background: rgba(24, 24, 27, 0.9); border: 1px solid var(--border);
+      padding: 8px 12px; border-radius: 6px; font-size: 12px; pointer-events: none;
+      display: flex; gap: 16px; font-variant-numeric: tabular-nums;
+    }
+    #hud span b { color: var(--accent); }
+    .hint { font-size: 11px; color: var(--text-muted); line-height: 1.45; }
+    .warn { color: #fbbf24; }
+  </style>
+</head>
+<body>
+
+  <div id="sidebar">
+    <div>
+      <h1>MC Curve Planner</h1>
+      <div class="hint">↑↓←→で経路編集・Enterで角度確定</div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">操作モード (角度の自動算出)</div>
+      <div class="row" style="gap: 4px;">
+        <button id="mode-normal" class="mode-btn active" type="button">通常 (N)</button>
+        <button id="mode-draw-start" class="mode-btn" type="button">始点 (S)</button>
+        <button id="mode-draw-end" class="mode-btn" type="button">終点 (E)</button>
+      </div>
+      <div class="hint" id="mode-hint">点や矢印ハンドルをドラッグ／マスを右クリックできます</div>
+      <div class="row" style="margin-top: 8px; gap: 6px;">
+        <button id="clear-start-guide" type="button" style="flex:1;">始点経路を消去</button>
+        <button id="clear-end-guide" type="button" style="flex:1;">終点経路を消去</button>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">曲線アルゴリズム</div>
+      <select id="algo-select" style="width:100%;">
+        <option value="bezier">3次ベジェ曲線 (Cubic Bezier)</option>
+        <option value="dubins">ドゥビンス経路 (Dubins Path)</option>
+      </select>
+    </div>
+
+    <div class="section">
+      <div class="section-title" style="color: #60a5fa;">● 始点 (入る座標・ベクトル)</div>
+      <div class="row">
+        <label>X / Z</label>
+        <input type="number" id="start-x" value="-20">
+        <input type="number" id="start-z" value="10">
+      </div>
+      <div class="row">
+        <label>角度 (°)</label>
+        <input type="number" id="start-angle" value="0" step="5">
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title" style="color: #f87171;">● 終点 (出る座標・ベクトル)</div>
+      <div class="row">
+        <label>X / Z</label>
+        <input type="number" id="end-x" value="20">
+        <input type="number" id="end-z" value="-15">
+      </div>
+      <div class="row">
+        <label>角度 (°)</label>
+        <input type="number" id="end-angle" value="90" step="5">
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">カーブ・塗りつぶし設定</div>
+      <div class="row" style="flex-direction: column; align-items: stretch; gap: 6px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+          <label id="tension-label">ハンドル長 (緩やかさ)</label>
+          <input type="number" id="tension-num" step="0.5" value="18" style="width:68px;">
+          <button id="tension-reset" type="button" title="デフォルト値に戻す">初期値</button>
+        </div>
+        <input type="range" id="tension" min="1" max="200" step="0.5" value="18">
+      </div>
+
+      <div class="row" style="margin-top: 8px;">
+        <label>接続方式</label>
+        <select id="connectivity">
+          <option value="orthogonal">直交経路</option>
+          <option value="vertex">頂点隣接経路</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">軸別ブロック数分割</div>
+      <div class="row" style="margin-bottom: 6px;">
+        <label>集計順</label>
+        <select id="split-order">
+          <option value="path">経路順 (描画順)</option>
+          <option value="asc">座標昇順 (小→大)</option>
+        </select>
+      </div>
+      <div class="row" style="margin-bottom: 8px;">
+        <label><input type="checkbox" id="compress-split" checked> 繰り返しを圧縮 (2*9, (2,3)*4)</label>
+      </div>
+
+      <div style="margin-bottom: 8px;">
+        <div class="split-header">
+          <span style="font-size:12px; color:#60a5fa; font-weight:bold;">X軸分割 <span class="split-meta" id="x-meta"></span></span>
+          <button id="copy-x" type="button">コピー</button>
+        </div>
+        <div class="split-box" id="x-split">-</div>
+      </div>
+
+      <div>
+        <div class="split-header">
+          <span style="font-size:12px; color:#f87171; font-weight:bold;">Z軸分割 <span class="split-meta" id="z-meta"></span></span>
+          <button id="copy-z" type="button">コピー</button>
+        </div>
+        <div class="split-box" id="z-split">-</div>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">表示・カメラ</div>
+      <div class="row">
+        <label><input type="checkbox" id="auto-center" checked> 座標更新時に常に中点へ移動</label>
+      </div>
+      <div class="row">
+        <label><input type="checkbox" id="show-guide" checked> 理想線・制御線を表示</label>
+      </div>
+      <div class="row">
+        <label><input type="checkbox" id="show-axis-counts" checked> キャンバス上に軸別数値を表示</label>
+      </div>
+      <div class="row" style="gap: 6px;">
+        <button id="btn-center" style="flex:1;" type="button">今すぐ中点へ移動</button>
+        <button id="btn-export-png" style="flex:1; background:#059669; color:#fff; font-weight:bold;" type="button">PNGで画像を保存</button>
+      </div>
+    </div>
+
+    <div class="credit-footer">
+      <div>制作：ぷーとん</div>
+      <div>𝕏️：@pu_ton2be</div>
+      <div>Youtube：@Pu_Ton2</div>
+    </div>
+  </div>
+
+  <div id="canvas-container">
+    <canvas id="canvas"></canvas>
+    <div id="context-menu"></div>
+    <div id="hud">
+      <div>カーソル: <b id="hud-pos">X: 0, Z: 0</b></div>
+      <div>ブロック数: <b id="hud-count">0</b></div>
+      <div>ズーム: <b id="hud-zoom">14px</b></div>
+    </div>
+  </div>
+
+<script>
+const OVERLAY_TOP = 22;
+const OVERLAY_LEFT = 32;
+const DRAG_THRESHOLD_PX = 6;
+const DEFAULT_TENSION = { bezier: 18, dubins: 10 };
+const MIN_TENSION = { bezier: 1, dubins: 0.5 };
+
+const state = {
+  algo: 'bezier',
+  mode: 'normal',
+  start: { x: -20, z: 10, angle: 0 },
+  end:   { x: 20,  z: -15, angle: 90 },
+  startGuideBlocks: new Set(),
+  endGuideBlocks: new Set(),
+  draftGuideBlocks: new Set(),
+  keyPathCells: [],
+  keyPathCursor: null,
+  selectedCell: null,
+  tension: DEFAULT_TENSION.bezier,
+  connectivity: 'orthogonal',
+  splitOrder: 'path',
+  compressSplit: true,
+  autoCenter: true,
+  showGuide: true,
+  showAxisCounts: true,
+  cam: { x: 0, z: -2.5, zoom: 14 }
+};
+
+function mod2pi(a) {
+  const res = a % (Math.PI * 2);
+  return res < 0 ? res + Math.PI * 2 : res;
+}
+
+function solveDubins(start, end, r) {
+  const radius = Math.max(MIN_TENSION.dubins, r);
+  const th0 = (start.angle * Math.PI) / 180;
+  const th1 = (end.angle * Math.PI) / 180;
+  const dx = end.x - start.x;
+  const dz = end.z - start.z;
+  const dist = Math.hypot(dx, dz);
+  const d = dist / radius;
+
+  if (d < 1e-6 && Math.abs(mod2pi(th1 - th0)) < 1e-4) {
+    return { type: 'S', lengths: [0, 0, 0], radius, th0, th1 };
+  }
+
+  const phi = mod2pi(Math.atan2(dz, dx));
+  const alpha = mod2pi(th0 - phi);
+  const beta = mod2pi(th1 - phi);
+  const sa = Math.sin(alpha), ca = Math.cos(alpha);
+  const sb = Math.sin(beta), cb = Math.cos(beta);
+  const cab = Math.cos(alpha - beta);
+
+  const candidates = [];
+
+  {
+    const tmp = 2 + d * d - 2 * cab + 2 * d * (sa - sb);
+    if (tmp >= 0) {
+      const t = mod2pi(-alpha + Math.atan2(cb - ca, d + sa - sb));
+      const p = Math.sqrt(tmp);
+      const q = mod2pi(beta - Math.atan2(cb - ca, d + sa - sb));
+      candidates.push({ type: 'LSL', lengths: [t, p, q] });
+    }
+  }
+  {
+    const tmp = 2 + d * d - 2 * cab + 2 * d * (sb - sa);
+    if (tmp >= 0) {
+      const t = mod2pi(alpha - Math.atan2(ca - cb, d - sa + sb));
+      const p = Math.sqrt(tmp);
+      const q = mod2pi(-beta + Math.atan2(ca - cb, d - sa + sb));
+      candidates.push({ type: 'RSR', lengths: [t, p, q] });
+    }
+  }
+  {
+    const tmp = -2 + d * d + 2 * cab + 2 * d * (sa + sb);
+    if (tmp >= 0) {
+      const p = Math.sqrt(tmp);
+      const theta = Math.atan2(-ca - cb, d + sa + sb) - Math.atan2(-2, p);
+      const t = mod2pi(theta - alpha);
+      const q = mod2pi(theta - beta);
+      candidates.push({ type: 'LSR', lengths: [t, p, q] });
+    }
+  }
+  {
+    const tmp = -2 + d * d + 2 * cab - 2 * d * (sa + sb);
+    if (tmp >= 0) {
+      const p = Math.sqrt(tmp);
+      const theta = Math.atan2(ca + cb, d - sa - sb) - Math.atan2(2, p);
+      const t = mod2pi(alpha - theta);
+      const q = mod2pi(beta - theta);
+      candidates.push({ type: 'RSL', lengths: [t, p, q] });
+    }
+  }
+  {
+    const tmp = (6 - d * d + 2 * cab + 2 * d * (sa - sb)) / 8;
+    if (Math.abs(tmp) <= 1) {
+      const p = mod2pi(Math.PI * 2 - Math.acos(tmp));
+      const t = mod2pi(alpha - Math.atan2(ca - cb, d - sa + sb) + p / 2);
+      const q = mod2pi(alpha - beta - t + p);
+      candidates.push({ type: 'RLR', lengths: [t, p, q] });
+    }
+  }
+  {
+    const tmp = (6 - d * d + 2 * cab + 2 * d * (sb - sa)) / 8;
+    if (Math.abs(tmp) <= 1) {
+      const p = mod2pi(Math.PI * 2 - Math.acos(tmp));
+      const t = mod2pi(-alpha - Math.atan2(ca - cb, d + sa - sb) + p / 2);
+      const q = mod2pi(mod2pi(beta) - alpha - t + mod2pi(p));
+      candidates.push({ type: 'LRL', lengths: [t, p, q] });
+    }
+  }
+
+  let best = null;
+  let bestCost = Infinity;
+  for (const c of candidates) {
+    const cost = c.lengths[0] + c.lengths[1] + c.lengths[2];
+    if (Number.isFinite(cost) && cost < bestCost) {
+      bestCost = cost;
+      best = c;
+    }
+  }
+
+  if (!best) {
+    return { type: 'LSL', lengths: [0, d, 0], radius, th0, th1 };
+  }
+  return { ...best, radius, th0, th1 };
+}
+
+function stepDubins(x, z, th, len, segType, r) {
+  const pts = [];
+  const steps = Math.max(1, Math.ceil(len * r * 3));
+  let cx = x, cz = z, cth = th;
+
+  for (let i = 1; i <= steps; i++) {
+    const s = (len * i) / steps;
+    if (segType === 'L') {
+      const nextTh = th + s;
+      const centerX = x - Math.sin(th) * r;
+      const centerZ = z + Math.cos(th) * r;
+      cx = centerX + Math.sin(nextTh) * r;
+      cz = centerZ - Math.cos(nextTh) * r;
+      cth = nextTh;
+    } else if (segType === 'R') {
+      const nextTh = th - s;
+      const centerX = x + Math.sin(th) * r;
+      const centerZ = z - Math.cos(th) * r;
+      cx = centerX - Math.sin(nextTh) * r;
+      cz = centerZ + Math.cos(nextTh) * r;
+      cth = nextTh;
+    } else {
+      const dist = s * r;
+      cx = x + Math.cos(th) * dist;
+      cz = z + Math.sin(th) * dist;
+      cth = th;
+    }
+    pts.push({ x: cx, z: cz });
+  }
+  return { x: cx, z: cz, th: cth, pts };
+}
+
+const CurveGenerators = {
+  bezier: {
+    sample(start, end, params, steps = 2000) {
+      const sRad = (start.angle * Math.PI) / 180;
+      const eRad = (end.angle * Math.PI) / 180;
+      const L = Math.max(MIN_TENSION.bezier, params.tension);
+
+      const p0 = { x: start.x, z: start.z };
+      const p1 = { x: start.x + Math.cos(sRad) * L, z: start.z + Math.sin(sRad) * L };
+      const p2 = { x: end.x   - Math.cos(eRad) * L, z: end.z   - Math.sin(eRad) * L };
+      const p3 = { x: end.x,   z: end.z };
+
+      const pts = [];
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const u = 1 - t;
+        pts.push({
+          x: u*u*u*p0.x + 3*u*u*t*p1.x + 3*u*t*t*p2.x + t*t*t*p3.x,
+          z: u*u*u*p0.z + 3*u*u*t*p1.z + 3*u*t*t*p2.z + t*t*t*p3.z
+        });
+      }
+      return { points: pts, meta: { kind: 'bezier', p1, p2 } };
+    }
+  },
+  dubins: {
+    sample(start, end, params) {
+      const sol = solveDubins(start, end, params.tension);
+      const r = sol.radius;
+      const types = sol.type.split('');
+      const pts = [{ x: start.x, z: start.z }];
+      const joints = [{ x: start.x, z: start.z }];
+
+      let curX = start.x, curZ = start.z, curTh = sol.th0;
+      for (let i = 0; i < 3; i++) {
+        const seg = stepDubins(curX, curZ, curTh, sol.lengths[i], types[i], r);
+        pts.push(...seg.pts);
+        curX = seg.x;
+        curZ = seg.z;
+        curTh = seg.th;
+        joints.push({ x: curX, z: curZ });
+      }
+      pts.push({ x: end.x, z: end.z });
+
+      return { points: pts, meta: { kind: 'dubins', joints, pathType: sol.type, radius: r } };
+    }
+  }
+};
+
+function getModeAnchor(mode = state.mode) {
+  if (mode === 'draw-start') return { x: state.start.x, z: state.start.z };
+  if (mode === 'draw-end')   return { x: state.end.x, z: state.end.z };
+  return null;
+}
+
+function clearGuideForMode(mode = state.mode) {
+  if (mode === 'draw-start') state.startGuideBlocks.clear();
+  if (mode === 'draw-end')   state.endGuideBlocks.clear();
+}
+
+function resetKeyPathSelection(mode = state.mode) {
+  const anchor = getModeAnchor(mode);
+  if (!anchor) {
+    state.keyPathCells = [];
+    state.keyPathCursor = null;
+    return;
+  }
+  state.keyPathCells = [{ x: anchor.x, z: anchor.z }];
+  state.keyPathCursor = { x: anchor.x, z: anchor.z };
+}
+
+function clearKeyPathSelection() {
+  state.keyPathCells = [];
+  state.keyPathCursor = null;
+}
+
+function containsAnchorNear(blockSet, anchor) {
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dz = -1; dz <= 1; dz++) {
+      if (blockSet.has(`${anchor.x + dx},${anchor.z + dz}`)) return true;
+    }
+  }
+  return false;
+}
+
+function fitAngleFromBlocks(blockSet, anchor, isEntry) {
+  const pts = [{ x: anchor.x, z: anchor.z }];
+  let gx = 0, gz = 0, gCount = 0;
+
+  for (const key of blockSet) {
+    const [bx, bz] = key.split(',').map(Number);
+    if (bx !== anchor.x || bz !== anchor.z) {
+      pts.push({ x: bx, z: bz });
+      gx += bx;
+      gz += bz;
+      gCount++;
+    }
+  }
+  if (gCount === 0) return null;
+  gx /= gCount;
+  gz /= gCount;
+
+  let mx = 0, mz = 0;
+  for (const p of pts) { mx += p.x; mz += p.z; }
+  mx /= pts.length;
+  mz /= pts.length;
+
+  let sxx = 0, szz = 0, sxz = 0;
+  for (const p of pts) {
+    const dx = p.x - mx;
+    const dz = p.z - mz;
+    sxx += dx * dx;
+    szz += dz * dz;
+    sxz += dx * dz;
+  }
+
+  let vx, vz;
+  if (Math.abs(sxz) < 1e-9) {
+    vx = sxx >= szz ? 1 : 0;
+    vz = sxx >= szz ? 0 : 1;
+  } else {
+    const theta = 0.5 * Math.atan2(2 * sxz, sxx - szz);
+    vx = Math.cos(theta);
+    vz = Math.sin(theta);
+  }
+
+  const refX = isEntry ? (anchor.x - gx) : (gx - anchor.x);
+  const refZ = isEntry ? (anchor.z - gz) : (gz - anchor.z);
+  if (vx * refX + vz * refZ < 0) {
+    vx = -vx;
+    vz = -vz;
+  }
+
+  return Math.round((Math.atan2(vz, vx) * 180) / Math.PI);
+}
+
+function distSqToSegment(px, pz, ax, az, bx, bz) {
+  const vx = bx - ax, vz = bz - az;
+  const wx = px - ax, wz = pz - az;
+  const lenSq = vx * vx + vz * vz;
+  let t = lenSq > 1e-12 ? (wx * vx + wz * vz) / lenSq : 0;
+  t = Math.max(0, Math.min(1, t));
+  const cx = ax + t * vx;
+  const cz = az + t * vz;
+  const dx = px - cx, dz = pz - cz;
+  return dx * dx + dz * dz;
+}
+
+function toVertexAdjacentBlocks(orthoBlocks) {
+  if (orthoBlocks.length <= 2) return orthoBlocks.slice();
+
+  const result = [orthoBlocks[0]];
+  let i = 1;
+  while (i < orthoBlocks.length - 1) {
+    const prev = result[result.length - 1];
+    const curr = orthoBlocks[i];
+    const next = orthoBlocks[i + 1];
+
+    const dx1 = curr.x - prev.x;
+    const dz1 = curr.z - prev.z;
+    const dx2 = next.x - curr.x;
+    const dz2 = next.z - curr.z;
+
+    const isCorner =
+      Math.abs(dx1) + Math.abs(dz1) === 1 &&
+      Math.abs(dx2) + Math.abs(dz2) === 1 &&
+      (dx1 !== 0) !== (dx2 !== 0) &&
+      Math.abs(next.x - prev.x) === 1 &&
+      Math.abs(next.z - prev.z) === 1;
+
+    if (isCorner) {
+      result.push(next);
+      i += 2;
+    } else {
+      result.push(curr);
+      i += 1;
+    }
+  }
+  if (i < orthoBlocks.length) {
+    const lastAdded = result[result.length - 1];
+    const tail = orthoBlocks[orthoBlocks.length - 1];
+    if (lastAdded.x !== tail.x || lastAdded.z !== tail.z) {
+      result.push(tail);
+    }
+  }
+  return result;
+}
+
+function rasterizeBlocks(points, mode = 'orthogonal') {
+  const blocks = [];
+  const seen = new Set();
+  const add = (x, z) => {
+    const key = `${x},${z}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      blocks.push({ x, z });
+    }
+  };
+
+  if (points.length === 0) return blocks;
+  const toCell = (v) => Math.floor(v + 0.5);
+
+  const dense = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    const dist = Math.hypot(b.x - a.x, b.z - a.z);
+    const subSteps = Math.max(1, Math.ceil(dist * 12));
+    for (let s = 0; s < subSteps; s++) {
+      const t = s / subSteps;
+      dense.push({
+        x: a.x + (b.x - a.x) * t,
+        z: a.z + (b.z - a.z) * t
+      });
+    }
+  }
+  dense.push(points[points.length - 1]);
+
+  let prev = dense[0];
+  let prevX = toCell(prev.x);
+  let prevZ = toCell(prev.z);
+  add(prevX, prevZ);
+
+  for (let i = 1; i < dense.length; i++) {
+    const curr = dense[i];
+    const cx = toCell(curr.x);
+    const cz = toCell(curr.z);
+
+    if (cx !== prevX || cz !== prevZ) {
+      const dx = cx - prevX;
+      const dz = cz - prevZ;
+
+      if (Math.abs(dx) === 1 && Math.abs(dz) === 1) {
+        const candA = { x: cx, z: prevZ };
+        const candB = { x: prevX, z: cz };
+
+        const fx = Math.abs((curr.x + 0.5) - Math.round(curr.x + 0.5));
+        const fz = Math.abs((curr.z + 0.5) - Math.round(curr.z + 0.5));
+        const nearGridCorner = fx < 0.04 && fz < 0.04;
+
+        if (nearGridCorner) {
+          const next = dense[Math.min(dense.length - 1, i + 4)];
+          const dirX = next.x - prev.x;
+          const dirZ = next.z - prev.z;
+          if (Math.abs(dirX) >= Math.abs(dirZ)) add(candA.x, candA.z);
+          else add(candB.x, candB.z);
+        } else {
+          const dA = distSqToSegment(candA.x, candA.z, prev.x, prev.z, curr.x, curr.z);
+          const dB = distSqToSegment(candB.x, candB.z, prev.x, prev.z, curr.x, curr.z);
+          if (dA <= dB) add(candA.x, candA.z);
+          else add(candB.x, candB.z);
+        }
+      }
+
+      add(cx, cz);
+      prevX = cx;
+      prevZ = cz;
+    }
+    prev = curr;
+  }
+
+  if (mode === 'vertex') {
+    return toVertexAdjacentBlocks(blocks);
+  }
+  return blocks;
+}
+
+function rasterizeLineSegment(x0, z0, x1, z1, targetSet) {
+  const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0) * 4));
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const bx = Math.round(x0 + (x1 - x0) * t);
+    const bz = Math.round(z0 + (z1 - z0) * t);
+    targetSet.add(`${bx},${bz}`);
+  }
+}
+
+function computeAxisSplit(blocks, axis = 'x', order = 'path') {
+  if (blocks.length === 0) return { groups: [], counts: [] };
+
+  if (order === 'path') {
+    const groups = [];
+    for (const b of blocks) {
+      const coord = b[axis];
+      const last = groups[groups.length - 1];
+      if (!last || last.coord !== coord) {
+        groups.push({ coord, count: 1, blocks: [b] });
+      } else {
+        last.count += 1;
+        last.blocks.push(b);
+      }
+    }
+    return { groups, counts: groups.map(g => g.count) };
+  }
+
+  const map = new Map();
+  for (const b of blocks) {
+    const coord = b[axis];
+    if (!map.has(coord)) map.set(coord, { coord, count: 0, blocks: [] });
+    const entry = map.get(coord);
+    entry.count += 1;
+    entry.blocks.push(b);
+  }
+  const groups = Array.from(map.values()).sort((a, b) => a.coord - b.coord);
+  return { groups, counts: groups.map(g => g.count) };
+}
+
+function compressCounts(counts, maxPeriod = 6) {
+  if (!counts || counts.length === 0) return '';
+  const tokens = [];
+  let i = 0;
+
+  while (i < counts.length) {
+    let bestPeriod = 0;
+    let bestRepeats = 1;
+
+    for (let p = 1; p <= maxPeriod; p++) {
+      if (i + p * 2 > counts.length) break;
+      const pattern = counts.slice(i, i + p);
+      let repeats = 1;
+      while (i + (repeats + 1) * p <= counts.length) {
+        let match = true;
+        for (let k = 0; k < p; k++) {
+          if (counts[i + repeats * p + k] !== pattern[k]) {
+            match = false;
+            break;
+          }
+        }
+        if (!match) break;
+        repeats++;
+      }
+      if (repeats >= 2) {
+        const score = repeats * p - (p > 1 ? 1 : 0);
+        const bestScore = bestRepeats * bestPeriod - (bestPeriod > 1 ? 1 : 0);
+        if (score > bestScore) {
+          bestPeriod = p;
+          bestRepeats = repeats;
+        }
+      }
+    }
+
+    if (bestPeriod === 1) {
+      tokens.push(`${counts[i]}*${bestRepeats}`);
+      i += bestRepeats;
+    } else if (bestPeriod > 1) {
+      const inner = counts.slice(i, i + bestPeriod).join(',');
+      tokens.push(`(${inner})*${bestRepeats}`);
+      i += bestPeriod * bestRepeats;
+    } else {
+      tokens.push(String(counts[i]));
+      i += 1;
+    }
+  }
+
+  return tokens.join(',');
+}
+
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const container = document.getElementById('canvas-container');
+const contextMenu = document.getElementById('context-menu');
+
+function resize() {
+  canvas.width = container.clientWidth * window.devicePixelRatio;
+  canvas.height = container.clientHeight * window.devicePixelRatio;
+  ctx.setTransform(window.devicePixelRatio, 0, 0, window.devicePixelRatio, 0, 0);
+  render();
+}
+window.addEventListener('resize', resize);
+
+function worldToScreen(wx, wz) {
+  const usableW = container.clientWidth - OVERLAY_LEFT;
+  const usableH = container.clientHeight - OVERLAY_TOP;
+  return {
+    x: OVERLAY_LEFT + (wx - state.cam.x) * state.cam.zoom + usableW / 2,
+    y: OVERLAY_TOP  + (wz - state.cam.z) * state.cam.zoom + usableH / 2
+  };
+}
+
+function screenToWorld(sx, sy) {
+  const usableW = container.clientWidth - OVERLAY_LEFT;
+  const usableH = container.clientHeight - OVERLAY_TOP;
+  return {
+    x: (sx - OVERLAY_LEFT - usableW / 2) / state.cam.zoom + state.cam.x,
+    z: (sy - OVERLAY_TOP  - usableH / 2) / state.cam.zoom + state.cam.z
+  };
+}
+
+function moveCameraToMidpoint() {
+  state.cam.x = (state.start.x + state.end.x) / 2;
+  state.cam.z = (state.start.z + state.end.z) / 2;
+}
+
+function drawGuidePathBlocks(blockSet, fillColor, strokeColor) {
+  const z = state.cam.zoom;
+  ctx.fillStyle = fillColor;
+  ctx.strokeStyle = strokeColor;
+  ctx.lineWidth = 1;
+  for (const key of blockSet) {
+    const [bx, bz] = key.split(',').map(Number);
+    const pos = worldToScreen(bx - 0.5, bz - 0.5);
+    ctx.fillRect(pos.x, pos.y, z, z);
+    if (z >= 6) ctx.strokeRect(pos.x, pos.y, z, z);
+  }
+}
+
+function getMinTension() {
+  return MIN_TENSION[state.algo];
+}
+
+function setTensionFromSlider(val) {
+  const minVal = getMinTension();
+  const parsed = Number(val);
+  const effective = Number.isFinite(parsed) ? Math.max(minVal, parsed) : minVal;
+  state.tension = effective;
+  document.getElementById('tension-num').value = String(effective);
+}
+
+function setTensionFromNumberInput(rawVal, { fillEmptyWithMin = false } = {}) {
+  const minVal = getMinTension();
+  const trimmed = String(rawVal ?? '').trim();
+  const slider = document.getElementById('tension');
+  const numInput = document.getElementById('tension-num');
+
+  if (trimmed === '') {
+    state.tension = minVal;
+    slider.value = String(Math.min(Number(slider.max), minVal));
+    if (fillEmptyWithMin) {
+      numInput.value = String(minVal);
+    }
+    return;
+  }
+
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed)) {
+    state.tension = minVal;
+    slider.value = String(Math.min(Number(slider.max), minVal));
+    if (fillEmptyWithMin) {
+      numInput.value = String(minVal);
+    }
+    return;
+  }
+
+  const effective = Math.max(minVal, parsed);
+  state.tension = effective;
+  slider.value = String(Math.min(Number(slider.max), effective));
+  if (fillEmptyWithMin && parsed < minVal) {
+    numInput.value = String(minVal);
+  }
+}
+
+function syncAlgoControlUI() {
+  const slider = document.getElementById('tension');
+  const label = document.getElementById('tension-label');
+  const minVal = getMinTension();
+  if (state.algo === 'dubins') {
+    label.textContent = '最小旋回半径 (r)';
+    slider.min = '0.5';
+  } else {
+    label.textContent = 'ハンドル長 (緩やかさ)';
+    slider.min = '1';
+  }
+  const effective = Math.max(minVal, Number.isFinite(state.tension) ? state.tension : minVal);
+  state.tension = effective;
+  slider.value = String(Math.min(Number(slider.max), effective));
+  document.getElementById('tension-num').value = String(effective);
+}
+
+function render() {
+  const w = container.clientWidth;
+  const h = container.clientHeight;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = '#18181b';
+  ctx.fillRect(0, 0, w, h);
+
+  drawGrid(w, h);
+
+  drawGuidePathBlocks(state.startGuideBlocks, 'rgba(96, 165, 250, 0.45)', 'rgba(96, 165, 250, 0.85)');
+  drawGuidePathBlocks(state.endGuideBlocks,   'rgba(248, 113, 113, 0.45)', 'rgba(248, 113, 113, 0.85)');
+  if (state.draftGuideBlocks.size > 0) {
+    const isStart = state.mode === 'draw-start';
+    drawGuidePathBlocks(
+      state.draftGuideBlocks,
+      isStart ? 'rgba(96, 165, 250, 0.25)' : 'rgba(248, 113, 113, 0.25)',
+      isStart ? '#93c5fd' : '#fca5a5'
+    );
+  }
+
+  const { points, meta } = CurveGenerators[state.algo].sample(state.start, state.end, { tension: state.tension });
+  const blocks = rasterizeBlocks(points, state.connectivity);
+
+  const xSplit = computeAxisSplit(blocks, 'x', state.splitOrder);
+  const zSplit = computeAxisSplit(blocks, 'z', state.splitOrder);
+
+  const xText = state.compressSplit ? compressCounts(xSplit.counts) : xSplit.counts.join(',');
+  const zText = state.compressSplit ? compressCounts(zSplit.counts) : zSplit.counts.join(',');
+  document.getElementById('x-split').textContent = xText || '-';
+  document.getElementById('z-split').textContent = zText || '-';
+  document.getElementById('x-meta').textContent = `(${xSplit.counts.length}列)`;
+  document.getElementById('z-meta').textContent = `(${zSplit.counts.length}列)`;
+
+  const z = state.cam.zoom;
+  ctx.fillStyle = 'rgba(52, 211, 153, 0.72)';
+  for (const b of blocks) {
+    const pos = worldToScreen(b.x - 0.5, b.z - 0.5);
+    ctx.fillRect(pos.x, pos.y, z, z);
+  }
+  if (z >= 6) {
+    ctx.strokeStyle = 'rgba(16, 185, 129, 0.9)';
+    ctx.lineWidth = 1;
+    for (const b of blocks) {
+      const pos = worldToScreen(b.x - 0.5, b.z - 0.5);
+      ctx.strokeRect(pos.x, pos.y, z, z);
+    }
+  }
+
+  if (state.keyPathCells.length > 0 && (state.mode === 'draw-start' || state.mode === 'draw-end')) {
+    const isStart = state.mode === 'draw-start';
+    ctx.fillStyle = isStart ? 'rgba(59, 130, 246, 0.35)' : 'rgba(239, 68, 68, 0.35)';
+    ctx.strokeStyle = isStart ? '#60a5fa' : '#f87171';
+    ctx.lineWidth = 1.5;
+    for (const c of state.keyPathCells) {
+      const pos = worldToScreen(c.x - 0.5, c.z - 0.5);
+      ctx.fillRect(pos.x, pos.y, z, z);
+      ctx.strokeRect(pos.x, pos.y, z, z);
+    }
+    if (state.keyPathCursor) {
+      const pos = worldToScreen(state.keyPathCursor.x - 0.5, state.keyPathCursor.z - 0.5);
+      ctx.save();
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(pos.x, pos.y, z, z);
+      ctx.restore();
+    }
+  }
+
+  if (state.selectedCell) {
+    const pos = worldToScreen(state.selectedCell.x - 0.5, state.selectedCell.z - 0.5);
+    ctx.save();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 3]);
+    ctx.strokeRect(pos.x, pos.y, z, z);
+    ctx.restore();
+  }
+
+  if (state.showGuide && points.length > 0) {
+    ctx.beginPath();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+    ctx.lineWidth = 1.5;
+    points.forEach((p, i) => {
+      const s = worldToScreen(p.x, p.z);
+      if (i === 0) ctx.moveTo(s.x, s.y);
+      else ctx.lineTo(s.x, s.y);
+    });
+    ctx.stroke();
+
+    if (meta.kind === 'bezier' && meta.p1 && meta.p2) {
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+      ctx.beginPath();
+      const s0 = worldToScreen(state.start.x, state.start.z);
+      const s1 = worldToScreen(meta.p1.x, meta.p1.z);
+      const s2 = worldToScreen(meta.p2.x, meta.p2.z);
+      const s3 = worldToScreen(state.end.x, state.end.z);
+      ctx.moveTo(s0.x, s0.y); ctx.lineTo(s1.x, s1.y);
+      ctx.moveTo(s3.x, s3.y); ctx.lineTo(s2.x, s2.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (meta.kind === 'dubins' && meta.joints) {
+      ctx.fillStyle = '#fde047';
+      for (let i = 1; i < meta.joints.length - 1; i++) {
+        const j = worldToScreen(meta.joints[i].x, meta.joints[i].z);
+        ctx.beginPath();
+        ctx.arc(j.x, j.y, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  drawVectorArrow(state.start, '#60a5fa', 'IN', { pointToAnchor: true });
+  drawVectorArrow(state.end,   '#f87171', 'OUT', { pointToAnchor: false });
+
+  if (state.showAxisCounts && blocks.length > 0) {
+    drawAxisOverlay(xSplit.groups, zSplit.groups, w, h);
+  }
+
+  document.getElementById('hud-count').textContent = blocks.length;
+  document.getElementById('hud-zoom').textContent = `${Math.round(state.cam.zoom)}px`;
+}
+
+function drawGrid(w, h) {
+  const tl = screenToWorld(OVERLAY_LEFT, OVERLAY_TOP);
+  const br = screenToWorld(w, h);
+  const minX = Math.floor(tl.x), maxX = Math.ceil(br.x);
+  const minZ = Math.floor(tl.z), maxZ = Math.ceil(br.z);
+
+  if (state.cam.zoom >= 6) {
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = minX; x <= maxX; x++) {
+      const sx = worldToScreen(x - 0.5, 0).x;
+      ctx.moveTo(sx, OVERLAY_TOP); ctx.lineTo(sx, h);
+    }
+    for (let z = minZ; z <= maxZ; z++) {
+      const sy = worldToScreen(0, z - 0.5).y;
+      ctx.moveTo(OVERLAY_LEFT, sy); ctx.lineTo(w, sy);
+    }
+    ctx.stroke();
+  }
+
+  ctx.strokeStyle = 'rgba(228, 228, 231, 0.28)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  for (let x = Math.floor(minX / 10) * 10; x <= maxX; x += 10) {
+    const sx = worldToScreen(x - 0.5, 0).x;
+    ctx.moveTo(sx, 0); ctx.lineTo(sx, h);
+  }
+  for (let z = Math.floor(minZ / 10) * 10; z <= maxZ; z += 10) {
+    const sy = worldToScreen(0, z - 0.5).y;
+    ctx.moveTo(0, sy); ctx.lineTo(w, sy);
+  }
+  ctx.stroke();
+
+  const origin = worldToScreen(0, 0);
+  ctx.strokeStyle = 'rgba(52, 211, 153, 0.45)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(origin.x, 0); ctx.lineTo(origin.x, h);
+  ctx.moveTo(0, origin.y); ctx.lineTo(w, origin.y);
+  ctx.stroke();
+}
+
+function drawAxisOverlay(xGroups, zGroups, w, h) {
+  const tl = screenToWorld(OVERLAY_LEFT, OVERLAY_TOP);
+  const br = screenToWorld(w, h);
+  const minX = Math.floor(tl.x), maxX = Math.ceil(br.x);
+  const minZ = Math.floor(tl.z), maxZ = Math.ceil(br.z);
+
+  ctx.fillStyle = 'rgba(24, 24, 27, 0.92)';
+  ctx.fillRect(0, 0, w, OVERLAY_TOP);
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  for (let x = Math.floor(minX / 10) * 10; x <= maxX; x += 10) {
+    const sx = worldToScreen(x - 0.5, 0).x;
+    ctx.moveTo(sx, 0); ctx.lineTo(sx, OVERLAY_TOP);
+  }
+  ctx.stroke();
+
+  ctx.font = 'bold 10px ui-monospace, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (const g of xGroups) {
+    const sx = worldToScreen(g.coord, 0).x;
+    if (sx < OVERLAY_LEFT - 10 || sx > w + 10) continue;
+    ctx.fillStyle = (g.coord % 10 === 0) ? '#93c5fd' : '#60a5fa';
+    ctx.fillText(String(g.count), sx, OVERLAY_TOP / 2 + 1);
+  }
+
+  ctx.fillStyle = 'rgba(24, 24, 27, 0.92)';
+  ctx.fillRect(0, OVERLAY_TOP, OVERLAY_LEFT, h - OVERLAY_TOP);
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+  ctx.beginPath();
+  for (let z = Math.floor(minZ / 10) * 10; z <= maxZ; z += 10) {
+    const sy = worldToScreen(0, z - 0.5).y;
+    ctx.moveTo(0, sy); ctx.lineTo(OVERLAY_LEFT, sy);
+  }
+  ctx.stroke();
+
+  for (const g of zGroups) {
+    const sy = worldToScreen(0, g.coord).y;
+    if (sy < OVERLAY_TOP - 10 || sy > h + 10) continue;
+    ctx.fillStyle = (g.coord % 10 === 0) ? '#fca5a5' : '#f87171';
+    ctx.fillText(String(g.count), OVERLAY_LEFT / 2, sy);
+  }
+
+  ctx.fillStyle = '#27272a';
+  ctx.fillRect(0, 0, OVERLAY_LEFT, OVERLAY_TOP);
+  ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(0, 0, OVERLAY_LEFT, OVERLAY_TOP);
+  ctx.fillStyle = '#a1a1aa';
+  ctx.font = 'bold 9px system-ui, sans-serif';
+  ctx.fillText('X\\Z', OVERLAY_LEFT / 2, OVERLAY_TOP / 2 + 1);
+}
+
+function getVectorTipWorld(pt, invert = false) {
+  const rad = (pt.angle * Math.PI) / 180;
+  const sign = invert ? -1 : 1;
+  const len = Math.max(4, 62 / state.cam.zoom);
+  return { x: pt.x + Math.cos(rad) * len * sign, z: pt.z + Math.sin(rad) * len * sign };
+}
+
+function drawVectorArrow(pt, color, tag, { pointToAnchor = false } = {}) {
+  const sAnchor = worldToScreen(pt.x, pt.z);
+  const outerWorld = getVectorTipWorld(pt, pointToAnchor);
+  const sOuter = worldToScreen(outerWorld.x, outerWorld.z);
+
+  const sFrom = pointToAnchor ? sOuter : sAnchor;
+  let sTo     = pointToAnchor ? sAnchor : sOuter;
+  const angle = Math.atan2(sTo.y - sFrom.y, sTo.x - sFrom.x);
+
+  if (pointToAnchor) {
+    const gap = 9;
+    sTo = {
+      x: sAnchor.x - Math.cos(angle) * gap,
+      y: sAnchor.y - Math.sin(angle) * gap
+    };
+  }
+
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(sFrom.x, sFrom.y);
+  ctx.lineTo(sTo.x, sTo.y);
+  ctx.stroke();
+
+  const headLen = 14;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(sTo.x, sTo.y);
+  ctx.lineTo(sTo.x - headLen * Math.cos(angle - Math.PI / 6), sTo.y - headLen * Math.sin(angle - Math.PI / 6));
+  ctx.lineTo(sTo.x - headLen * Math.cos(angle + Math.PI / 6), sTo.y - headLen * Math.sin(angle + Math.PI / 6));
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(sAnchor.x, sAnchor.y, 6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 11px system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  const labelPos = pointToAnchor ? sOuter : sAnchor;
+  ctx.fillText(`${tag} ${Math.round(pt.angle)}°`, labelPos.x + 10, labelPos.y - 10);
+}
+
+function syncUIFromState() {
+  document.getElementById('start-x').value = state.start.x;
+  document.getElementById('start-z').value = state.start.z;
+  document.getElementById('start-angle').value = Math.round(state.start.angle);
+  document.getElementById('end-x').value = state.end.x;
+  document.getElementById('end-z').value = state.end.z;
+  document.getElementById('end-angle').value = Math.round(state.end.angle);
+  document.getElementById('tension-num').value = String(state.tension);
+  document.getElementById('tension').value = String(Math.min(Number(document.getElementById('tension').max), state.tension));
+}
+
+function hideContextMenu() {
+  contextMenu.style.display = 'none';
+  if (state.selectedCell) {
+    state.selectedCell = null;
+    render();
+  }
+}
+
+function showContextMenu(sx, sy, bx, bz) {
+  const isStart = (bx === state.start.x && bz === state.start.z);
+  const isEnd   = (bx === state.end.x && bz === state.end.z);
+
+  state.selectedCell = { x: bx, z: bz };
+  contextMenu.innerHTML = '';
+
+  const header = document.createElement('div');
+  header.className = 'ctx-header';
+  if (isStart) header.textContent = `始点 (X: ${bx}, Z: ${bz})`;
+  else if (isEnd) header.textContent = `終点 (X: ${bx}, Z: ${bz})`;
+  else header.textContent = `座標 (X: ${bx}, Z: ${bz})`;
+  contextMenu.appendChild(header);
+
+  const addButton = (label, onClick, isDanger = false) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = label;
+    if (isDanger) btn.classList.add('danger');
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      hideContextMenu();
+      onClick();
+    });
+    contextMenu.appendChild(btn);
+  };
+
+  if (isStart) {
+    addButton('始点経路の作成', () => setMode('draw-start'));
+    addButton('始点の削除', () => {
+      if (confirm('始点を削除して (0, 0) に戻しますか？\n（始点経路と角度もリセットされます）')) {
+        state.start.x = 0;
+        state.start.z = 0;
+        state.start.angle = 0;
+        state.startGuideBlocks.clear();
+        syncUIFromState();
+        if (state.autoCenter) moveCameraToMidpoint();
+        render();
+      }
+    }, true);
+  } else if (isEnd) {
+    addButton('終点経路の作成', () => setMode('draw-end'));
+    addButton('終点の削除', () => {
+      if (confirm('終点を削除して (0, 0) に戻しますか？\n（終点経路と角度もリセットされます）')) {
+        state.end.x = 0;
+        state.end.z = 0;
+        state.end.angle = 0;
+        state.endGuideBlocks.clear();
+        syncUIFromState();
+        if (state.autoCenter) moveCameraToMidpoint();
+        render();
+      }
+    }, true);
+  } else {
+    addButton('始点の作成', () => {
+      state.start.x = bx;
+      state.start.z = bz;
+      state.startGuideBlocks.clear();
+      syncUIFromState();
+      if (state.autoCenter) moveCameraToMidpoint();
+      render();
+    });
+    addButton('終点の作成', () => {
+      state.end.x = bx;
+      state.end.z = bz;
+      state.endGuideBlocks.clear();
+      syncUIFromState();
+      if (state.autoCenter) moveCameraToMidpoint();
+      render();
+    });
+  }
+
+  contextMenu.style.display = 'flex';
+  const menuW = contextMenu.offsetWidth || 180;
+  const menuH = contextMenu.offsetHeight || 120;
+  const maxX = container.clientWidth - menuW - 8;
+  const maxY = container.clientHeight - menuH - 8;
+  contextMenu.style.left = `${Math.max(8, Math.min(sx, maxX))}px`;
+  contextMenu.style.top  = `${Math.max(8, Math.min(sy, maxY))}px`;
+
+  render();
+}
+
+function setMode(mode, message = null) {
+  state.mode = mode;
+  state.draftGuideBlocks.clear();
+  hideContextMenu();
+
+  if (mode === 'draw-start' || mode === 'draw-end') {
+    clearGuideForMode(mode);
+    resetKeyPathSelection(mode);
+  } else {
+    clearKeyPathSelection();
+  }
+
+  document.getElementById('mode-normal').className = 'mode-btn' + (mode === 'normal' ? ' active' : '');
+  document.getElementById('mode-draw-start').className = 'mode-btn' + (mode === 'draw-start' ? ' active-start' : '');
+  document.getElementById('mode-draw-end').className = 'mode-btn' + (mode === 'draw-end' ? ' active-end' : '');
+  container.classList.toggle('draw-mode', mode !== 'normal');
+
+  const hint = document.getElementById('mode-hint');
+  hint.classList.toggle('warn', Boolean(message));
+  if (message) {
+    hint.textContent = message;
+  } else if (mode === 'normal') {
+    hint.textContent = '点や矢印ハンドルをドラッグ／マスを右クリックできます';
+  } else if (mode === 'draw-start') {
+    hint.textContent = '↑↓→←で延伸（再訪で巻き戻し）・Enterで確定、またはドラッグ';
+  } else {
+    hint.textContent = '↑↓→←で延伸（再訪で巻き戻し）・Enterで確定、またはドラッグ';
+  }
+  render();
+}
+
+window.addEventListener('keydown', (e) => {
+  const tag = document.activeElement?.tagName;
+  const isTyping = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
+  if (isTyping) return;
+
+  if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+    const key = e.key.toLowerCase();
+    if (key === 'n') {
+      e.preventDefault();
+      setMode('normal');
+      return;
+    }
+    if (key === 's') {
+      e.preventDefault();
+      setMode('draw-start');
+      return;
+    }
+    if (key === 'e') {
+      e.preventDefault();
+      setMode('draw-end');
+      return;
+    }
+  }
+
+  if (state.mode !== 'draw-start' && state.mode !== 'draw-end') return;
+
+  const deltas = {
+    ArrowUp:    { x: 0,  z: -1 },
+    ArrowDown:  { x: 0,  z: 1 },
+    ArrowLeft:  { x: -1, z: 0 },
+    ArrowRight: { x: 1,  z: 0 }
+  };
+
+  if (deltas[e.key]) {
+    e.preventDefault();
+    if (!state.keyPathCursor || state.keyPathCells.length === 0) {
+      resetKeyPathSelection(state.mode);
+    }
+    const d = deltas[e.key];
+    const next = { x: state.keyPathCursor.x + d.x, z: state.keyPathCursor.z + d.z };
+    const existingIdx = state.keyPathCells.findIndex(c => c.x === next.x && c.z === next.z);
+
+    if (existingIdx !== -1) {
+      state.keyPathCells = state.keyPathCells.slice(0, existingIdx + 1);
+    } else {
+      state.keyPathCells.push(next);
+    }
+    state.keyPathCursor = { x: next.x, z: next.z };
+    render();
+    return;
+  }
+
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    if (state.keyPathCells.length === 0) return;
+
+    const isStart = state.mode === 'draw-start';
+    const label = isStart ? '始点' : '終点';
+    if (!confirm(`${label}の経路（${state.keyPathCells.length}マス）を確定しますか？`)) return;
+
+    const blockSet = new Set(state.keyPathCells.map(c => `${c.x},${c.z}`));
+    if (isStart) {
+      state.startGuideBlocks = blockSet;
+      const angle = fitAngleFromBlocks(blockSet, state.start, true);
+      if (angle !== null) state.start.angle = angle;
+    } else {
+      state.endGuideBlocks = blockSet;
+      const angle = fitAngleFromBlocks(blockSet, state.end, false);
+      if (angle !== null) state.end.angle = angle;
+    }
+    syncUIFromState();
+    setMode('normal');
+  }
+});
+
+document.getElementById('mode-normal').addEventListener('click', () => setMode('normal'));
+document.getElementById('mode-draw-start').addEventListener('click', () => setMode('draw-start'));
+document.getElementById('mode-draw-end').addEventListener('click', () => setMode('draw-end'));
+
+document.getElementById('clear-start-guide').addEventListener('click', () => {
+  state.startGuideBlocks.clear();
+  render();
+});
+document.getElementById('clear-end-guide').addEventListener('click', () => {
+  state.endGuideBlocks.clear();
+  render();
+});
+
+function applyCoordUpdate() {
+  state.start.x = Number(document.getElementById('start-x').value) || 0;
+  state.start.z = Number(document.getElementById('start-z').value) || 0;
+  state.end.x   = Number(document.getElementById('end-x').value) || 0;
+  state.end.z   = Number(document.getElementById('end-z').value) || 0;
+  if (state.autoCenter) {
+    moveCameraToMidpoint();
+  }
+  render();
+}
+
+['start-x', 'start-z', 'end-x', 'end-z'].forEach(id => {
+  const el = document.getElementById(id);
+  el.addEventListener('input', applyCoordUpdate);
+  el.addEventListener('change', applyCoordUpdate);
+});
+
+document.getElementById('start-angle').addEventListener('input', () => {
+  state.start.angle = Number(document.getElementById('start-angle').value) || 0;
+  state.startGuideBlocks.clear();
+  render();
+});
+document.getElementById('end-angle').addEventListener('input', () => {
+  state.end.angle = Number(document.getElementById('end-angle').value) || 0;
+  state.endGuideBlocks.clear();
+  render();
+});
+
+document.getElementById('algo-select').addEventListener('input', () => {
+  state.algo = document.getElementById('algo-select').value;
+  syncAlgoControlUI();
+  render();
+});
+
+document.getElementById('tension').addEventListener('input', (e) => {
+  setTensionFromSlider(e.target.value);
+  render();
+});
+
+const tensionNumEl = document.getElementById('tension-num');
+tensionNumEl.addEventListener('input', (e) => {
+  setTensionFromNumberInput(e.target.value, { fillEmptyWithMin: false });
+  render();
+});
+tensionNumEl.addEventListener('blur', (e) => {
+  setTensionFromNumberInput(e.target.value, { fillEmptyWithMin: true });
+  render();
+});
+
+document.getElementById('tension-reset').addEventListener('click', () => {
+  const def = DEFAULT_TENSION[state.algo];
+  state.tension = def;
+  document.getElementById('tension-num').value = String(def);
+  document.getElementById('tension').value = String(Math.min(Number(document.getElementById('tension').max), def));
+  render();
+});
+
+['connectivity', 'split-order', 'compress-split', 'show-guide', 'show-axis-counts', 'auto-center'].forEach(id => {
+  document.getElementById(id).addEventListener('input', () => {
+    state.connectivity   = document.getElementById('connectivity').value;
+    state.splitOrder     = document.getElementById('split-order').value;
+    state.compressSplit  = document.getElementById('compress-split').checked;
+    state.showGuide      = document.getElementById('show-guide').checked;
+    state.showAxisCounts = document.getElementById('show-axis-counts').checked;
+    state.autoCenter     = document.getElementById('auto-center').checked;
+    if (state.autoCenter) moveCameraToMidpoint();
+    render();
+  });
+});
+
+function setupCopy(btnId, targetId) {
+  const btn = document.getElementById(btnId);
+  btn.addEventListener('click', async () => {
+    const text = document.getElementById(targetId).textContent;
+    if (!text || text === '-') return;
+    try {
+      await navigator.clipboard.writeText(text);
+      btn.textContent = '完了';
+      btn.classList.add('copied');
+      setTimeout(() => { btn.textContent = 'コピー'; btn.classList.remove('copied'); }, 1200);
+    } catch (_) {}
+  });
+}
+setupCopy('copy-x', 'x-split');
+setupCopy('copy-z', 'z-split');
+
+document.getElementById('btn-center').addEventListener('click', () => {
+  moveCameraToMidpoint();
+  render();
+});
+
+document.getElementById('btn-export-png').addEventListener('click', () => {
+  render();
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  const link = document.createElement('a');
+  link.download = `mc-curve-${state.algo}-${stamp}.png`;
+  link.href = canvas.toDataURL('image/png');
+  link.click();
+});
+
+let activePointerId = null;
+let dragMode = null;
+let downScreen = { x: 0, y: 0 };
+let lastScreen = { x: 0, y: 0 };
+let lastGuideCell = null;
+
+canvas.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  if (state.mode !== 'normal') return;
+  const rect = canvas.getBoundingClientRect();
+  const sx = e.clientX - rect.left;
+  const sy = e.clientY - rect.top;
+  const world = screenToWorld(sx, sy);
+  showContextMenu(sx, sy, Math.round(world.x), Math.round(world.z));
+});
+
+window.addEventListener('pointerdown', (e) => {
+  if (contextMenu.style.display === 'flex' && !contextMenu.contains(e.target) && e.button !== 2) {
+    hideContextMenu();
+  }
+});
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.button === 2) return;
+  hideContextMenu();
+
+  const rect = canvas.getBoundingClientRect();
+  const sx = e.clientX - rect.left;
+  const sy = e.clientY - rect.top;
+
+  activePointerId = e.pointerId;
+  canvas.setPointerCapture(e.pointerId);
+  downScreen = { x: sx, y: sy };
+  lastScreen = { x: sx, y: sy };
+
+  if (state.mode === 'draw-start' || state.mode === 'draw-end') {
+    state.draftGuideBlocks.clear();
+    lastGuideCell = null;
+    dragMode = 'guide-pending';
+    render();
+    return;
+  }
+
+  const hit = (pt, r = 14) => {
+    const s = worldToScreen(pt.x, pt.z);
+    return Math.hypot(s.x - sx, s.y - sy) <= r;
+  };
+
+  const sTail = getVectorTipWorld(state.start, true);
+  const eTip  = getVectorTipWorld(state.end, false);
+
+  if (hit(sTail)) dragMode = 'start-angle';
+  else if (hit(eTip)) dragMode = 'end-angle';
+  else if (hit(state.start)) dragMode = 'start';
+  else if (hit(state.end)) dragMode = 'end';
+  else dragMode = 'pan';
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const sx = e.clientX - rect.left;
+  const sy = e.clientY - rect.top;
+  const world = screenToWorld(sx, sy);
+
+  document.getElementById('hud-pos').textContent = `X: ${Math.round(world.x)}, Z: ${Math.round(world.z)}`;
+
+  if (activePointerId !== e.pointerId || !dragMode) return;
+
+  if (dragMode === 'guide-pending') {
+    if (Math.hypot(sx - downScreen.x, sy - downScreen.y) >= DRAG_THRESHOLD_PX) {
+      clearKeyPathSelection();
+      clearGuideForMode(state.mode);
+      dragMode = 'guide-drag';
+      const startWorld = screenToWorld(downScreen.x, downScreen.y);
+      const bx0 = Math.round(startWorld.x);
+      const bz0 = Math.round(startWorld.z);
+      const bx1 = Math.round(world.x);
+      const bz1 = Math.round(world.z);
+      rasterizeLineSegment(bx0, bz0, bx1, bz1, state.draftGuideBlocks);
+      lastGuideCell = { x: bx1, z: bz1 };
+    }
+  } else if (dragMode === 'guide-drag') {
+    const bx = Math.round(world.x);
+    const bz = Math.round(world.z);
+    if (lastGuideCell) {
+      rasterizeLineSegment(lastGuideCell.x, lastGuideCell.z, bx, bz, state.draftGuideBlocks);
+    } else {
+      state.draftGuideBlocks.add(`${bx},${bz}`);
+    }
+    lastGuideCell = { x: bx, z: bz };
+  } else if (dragMode === 'pan') {
+    state.cam.x -= (sx - lastScreen.x) / state.cam.zoom;
+    state.cam.z -= (sy - lastScreen.y) / state.cam.zoom;
+  } else if (dragMode === 'start') {
+    state.start.x = Math.round(world.x);
+    state.start.z = Math.round(world.z);
+    if (state.autoCenter) moveCameraToMidpoint();
+    syncUIFromState();
+  } else if (dragMode === 'end') {
+    state.end.x = Math.round(world.x);
+    state.end.z = Math.round(world.z);
+    if (state.autoCenter) moveCameraToMidpoint();
+    syncUIFromState();
+  } else if (dragMode === 'start-angle') {
+    const rad = Math.atan2(state.start.z - world.z, state.start.x - world.x);
+    state.start.angle = Math.round((rad * 180) / Math.PI);
+    state.startGuideBlocks.clear();
+    syncUIFromState();
+  } else if (dragMode === 'end-angle') {
+    const rad = Math.atan2(world.z - state.end.z, world.x - state.end.x);
+    state.end.angle = Math.round((rad * 180) / Math.PI);
+    state.endGuideBlocks.clear();
+    syncUIFromState();
+  }
+
+  lastScreen = { x: sx, y: sy };
+  render();
+});
+
+function finishPointer(e) {
+  if (activePointerId !== e.pointerId) return;
+  if (canvas.hasPointerCapture(e.pointerId)) {
+    canvas.releasePointerCapture(e.pointerId);
+  }
+
+  const wasGuideMode = (state.mode === 'draw-start' || state.mode === 'draw-end');
+  const finishedDrag = (dragMode === 'guide-drag');
+  let warningMessage = null;
+  let invalidDrag = false;
+
+  if (finishedDrag && state.draftGuideBlocks.size > 0) {
+    if (state.mode === 'draw-start') {
+      if (containsAnchorNear(state.draftGuideBlocks, state.start)) {
+        state.startGuideBlocks = new Set(state.draftGuideBlocks);
+        const angle = fitAngleFromBlocks(state.startGuideBlocks, state.start, true);
+        if (angle !== null) state.start.angle = angle;
+      } else {
+        invalidDrag = true;
+        warningMessage = '始点が含まれていないため無効にしました（初期状態に戻しました）';
+      }
+    } else if (state.mode === 'draw-end') {
+      if (containsAnchorNear(state.draftGuideBlocks, state.end)) {
+        state.endGuideBlocks = new Set(state.draftGuideBlocks);
+        const angle = fitAngleFromBlocks(state.endGuideBlocks, state.end, false);
+        if (angle !== null) state.end.angle = angle;
+      } else {
+        invalidDrag = true;
+        warningMessage = '終点が含まれていないため無効にしました（初期状態に戻しました）';
+      }
+    }
+    syncUIFromState();
+  }
+
+  dragMode = null;
+  activePointerId = null;
+  lastGuideCell = null;
+  state.draftGuideBlocks.clear();
+
+  if (wasGuideMode && invalidDrag) {
+    resetKeyPathSelection(state.mode);
+    const hint = document.getElementById('mode-hint');
+    hint.classList.add('warn');
+    hint.textContent = warningMessage;
+    render();
+  } else if (wasGuideMode && finishedDrag) {
+    setMode('normal', warningMessage);
+  } else {
+    render();
+  }
+}
+
+canvas.addEventListener('pointerup', finishPointer);
+canvas.addEventListener('pointercancel', finishPointer);
+
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  hideContextMenu();
+  const factor = e.deltaY < 0 ? 1.15 : 0.87;
+  state.cam.zoom = Math.min(60, Math.max(2, state.cam.zoom * factor));
+  render();
+}, { passive: false });
+
+syncAlgoControlUI();
+resize();
+</script>
+</body>
+</html>
