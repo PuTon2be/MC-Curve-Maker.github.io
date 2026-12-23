@@ -359,24 +359,49 @@ canvas {
   }
 }
 
-/* スマホ横画面・高さが低い画面向け（例: 844x390, 915x412） */
-@media (max-height: 500px) and (orientation: landscape) {
+/* 横画面（スマホ・小型ウィンドウ） */
+@media (orientation: landscape) and (max-height: 540px) {
+  body {
+    position: relative;
+    align-items: stretch;
+  }
+
   #sidebar {
     order: -1;
-    width: 260px;
-    padding: 10px max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+    width: min(260px, 34vw);
+    height: 100dvh;
+    max-height: 100dvh;
+    padding: 10px;
     gap: 8px;
   }
 
-  #canvas-container {
-    order: 1;
+  #sidebar .sidebar-header {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  #sidebar h1 {
+    font-size: 14px;
+  }
+
+  #sidebar .hint {
+    display: none;
   }
 
   #toggle-sidebar {
     display: inline-block;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
-  /* 畳んだときはタイトル＋ボタンだけの小さな灰色の箱にしてCanvasを全面表示 */
+  #canvas-container {
+    order: 1;
+    flex: 1 1 auto;
+    width: auto;
+    height: 100dvh;
+  }
+
+  /* 畳んだときは左上の小さいチップだけにして、灰色の縦帯を消す */
   body.sidebar-collapsed #canvas-container {
     position: fixed;
     inset: 0;
@@ -387,27 +412,28 @@ canvas {
 
   body.sidebar-collapsed #sidebar {
     position: fixed;
-    top: max(28px, calc(OVERLAY_TOP_FALLBACK + env(safe-area-inset-top)));
-    top: max(28px, calc(22px + env(safe-area-inset-top)));
+    top: max(8px, env(safe-area-inset-top));
     left: max(40px, calc(32px + env(safe-area-inset-left)));
+    right: auto;
+    bottom: auto;
     width: auto;
     height: auto;
+    min-height: 0;
     max-height: none;
+    flex: none;
+    align-self: flex-start;
     overflow: visible;
     padding: 6px 10px;
     gap: 0;
     border: 1px solid var(--border);
     border-radius: 6px;
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
-    z-index: 25;
+    z-index: 30;
   }
 
   body.sidebar-collapsed #sidebar .sidebar-header {
-    gap: 10px;
-  }
-
-  body.sidebar-collapsed #sidebar .hint {
-    display: none;
+    flex-wrap: nowrap;
+    gap: 8px;
   }
 
   body.sidebar-collapsed #sidebar > :not(.sidebar-header) {
