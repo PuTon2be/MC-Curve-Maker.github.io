@@ -1278,11 +1278,27 @@ document.getElementById('clear-end-guide').addEventListener('click', () => {
   render();
 });
 
-function applyCoordUpdate() {
-  state.start.x = Number(document.getElementById('start-x').value) || 0;
-  state.start.z = Number(document.getElementById('start-z').value) || 0;
-  state.end.x   = Number(document.getElementById('end-x').value) || 0;
-  state.end.z   = Number(document.getElementById('end-z').value) || 0;
+function applyCoordUpdate(sourceId = null) {
+  const nextStartX = Number(document.getElementById('start-x').value) || 0;
+  const nextStartZ = Number(document.getElementById('start-z').value) || 0;
+  const nextEndX   = Number(document.getElementById('end-x').value) || 0;
+  const nextEndZ   = Number(document.getElementById('end-z').value) || 0;
+
+  const startChanged = nextStartX !== state.start.x || nextStartZ !== state.start.z;
+  const endChanged   = nextEndX !== state.end.x || nextEndZ !== state.end.z;
+
+  state.start.x = nextStartX;
+  state.start.z = nextStartZ;
+  state.end.x   = nextEndX;
+  state.end.z   = nextEndZ;
+
+  if (startChanged || sourceId === 'start-x' || sourceId === 'start-z') {
+    state.startGuideBlocks.clear();
+  }
+  if (endChanged || sourceId === 'end-x' || sourceId === 'end-z') {
+    state.endGuideBlocks.clear();
+  }
+
   if (state.autoCenter) {
     moveCameraToMidpoint();
   }
@@ -1291,8 +1307,8 @@ function applyCoordUpdate() {
 
 ['start-x', 'start-z', 'end-x', 'end-z'].forEach(id => {
   const el = document.getElementById(id);
-  el.addEventListener('input', applyCoordUpdate);
-  el.addEventListener('change', applyCoordUpdate);
+  el.addEventListener('input', () => applyCoordUpdate(id));
+  el.addEventListener('change', () => applyCoordUpdate(id));
 });
 
 document.getElementById('start-angle').addEventListener('input', () => {
