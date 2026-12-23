@@ -46,6 +46,7 @@
       <select id="algo-select" style="width:100%;">
         <option value="bezier">3次ベジェ曲線 (Cubic Bezier)</option>
         <option value="dubins">ドゥビンス経路 (Dubins Path)</option>
+        <option value="transition">複合緩和曲線 (Clothoid Transition)</option>
       </select>
     </div>
 
@@ -84,6 +85,21 @@
           <button id="tension-reset" type="button" title="デフォルト値に戻す">初期値</button>
         </div>
         <input type="range" id="tension" min="1" max="200" step="0.5" value="18">
+      </div>
+
+      <div id="transition-controls" style="display:none; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border);">
+        <div class="row" style="margin-bottom: 6px;">
+          <label>緩和指定</label>
+          <select id="transition-metric">
+            <option value="length">緩和長 L (ブロック)</option>
+            <option value="a">クロソイド定数 A</option>
+          </select>
+        </div>
+        <div class="row">
+          <label id="transition-value-label">緩和長 L</label>
+          <input type="number" id="transition-value" min="0" step="0.5" value="6" style="width:82px;">
+        </div>
+        <div class="hint" id="transition-status">A = √(r·L)</div>
       </div>
 
       <div class="row" style="margin-top: 8px;">
@@ -153,8 +169,8 @@
 const OVERLAY_TOP = 22;
 const OVERLAY_LEFT = 32;
 const DRAG_THRESHOLD_PX = 6;
-const DEFAULT_TENSION = { bezier: 18, dubins: 10 };
-const MIN_TENSION = { bezier: 1, dubins: 0.5 };
+const DEFAULT_TENSION = { bezier: 18, dubins: 10, transition: 12 };
+const MIN_TENSION = { bezier: 1, dubins: 0.5, transition: 1 };
 
 const state = {
   algo: 'bezier',
@@ -168,6 +184,9 @@ const state = {
   keyPathCursor: null,
   selectedCell: null,
   tension: DEFAULT_TENSION.bezier,
+  transitionMetric: 'length', // 'length' | 'a'
+  transitionLength: 6,
+  transitionA: Math.sqrt(12 * 6),
   connectivity: 'orthogonal',
   splitOrder: 'path',
   compressSplit: true,
@@ -309,6 +328,166 @@ function stepDubins(x, z, th, len, segType, r) {
   return { x: cx, z: cz, th: cth, pts };
 }
 
+function getEffectiveTransitionLength(radius, params) {
+  if (params.transitionMetric === 'a') {
+    const A = Math.max(0, Number(params.transitionA) || 0);
+    return (A * A) / Math.max(MIN_TENSION.dubins, radius);
+  }
+  return Math.max(0, Number(params.transitionLength) || 0);
+}
+
+function sampleClothoidSegment(x0, z0, th0, dirSign, radius, L, steps = 24, reverse = false) {
+  // dirSign: +1 for L (left), -1 for R (right)
+  // 曲率が 0 -> 1/radius まで線形変化する緩和曲線（ローカル座標系で積分）
+  const pts = [];
+  const kMax = 1 / Math.max(MIN_TENSION.dubins, radius);
+  const safeL = Math.max(0.001, L);
+  const local = [{ s: 0, x: 0, z: 0, th: 0 }];
+
+  let lx = 0, lz = 0, lth = 0;
+  for (let i = 1; i <= steps; i++) {
+    const ds = safeL / steps;
+    const sMid = ((i - 0.5) * ds);
+    const kappa = dirSign * kMax * (sMid / safeL);
+    lth += kappa * ds;
+    lx += Math.cos(lth) * ds;
+    lz += Math.sin(lth) * ds;
+    local.push({ s: i * ds, x: lx, z: lz, th: lth });
+  }
+
+  const endLocal = local[local.length - 1];
+  const cos0 = Math.cos(th0), sin0 = Math.sin(th0);
+
+  if (!reverse) {
+    for (let i = 1; i < local.length; i++) {
+      const p = local[i];
+      pts.push({
+        x: x0 + p.x * cos0 - p.z * sin0,
+        z: z0 + p.x * sin0 + p.z * cos0
+      });
+    }
+    return {
+      x: x0 + endLocal.x * cos0 - endLocal.z * sin0,
+      z: z0 + endLocal.x * sin0 + endLocal.z * cos0,
+      th: th0 + endLocal.th,
+      pts
+    };
+  }
+
+  // 逆向き（円弧 -> 直線へ曲率を 1/radius -> 0 に戻す）
+  const invTh = th0 + Math.PI - endLocal.th;
+  const cosI = Math.cos(invTh), sinI = Math.sin(invTh);
+  for (let i = local.length - 2; i >= 0; i--) {
+    const p = local[i];
+    const rx = endLocal.x - p.x;
+    const rz = endLocal.z - p.z;
+    pts.push({
+      x: x0 + rx * cosI - rz * sinI,
+      z: z0 + rx * sinI + rz * cosI
+    });
+  }
+  return {
+    x: x0 + endLocal.x * cosI - endLocal.z * sinI,
+    z: z0 + endLocal.x * sinI + endLocal.z * cosI,
+    th: th0 + endLocal.th,
+    pts
+  };
+}
+
+function buildTransitionPath(start, end, params) {
+  const radius = Math.max(MIN_TENSION.transition, params.tension);
+  const sol = solveDubins(start, end, radius);
+  const types = sol.type.split('');
+  const rawSegLens = sol.lengths.map((len, i) => (types[i] === 'S' ? len * radius : len * radius));
+
+  const requestedL = getEffectiveTransitionLength(radius, params);
+  if (requestedL <= 0.05 || sol.type === 'S') {
+    const fallback = CurveGenerators.dubins.sample(start, end, { tension: radius });
+    return { ...fallback, meta: { ...fallback.meta, fallback: true, transitionL: 0 } };
+  }
+
+  // 旋回区間（L/R）の弧長に収まるように緩和長をクランプ
+  const turnArcLengths = types.map((t, i) => (t === 'L' || t === 'R') ? rawSegLens[i] : Infinity);
+  const minTurnArc = Math.min(...turnArcLengths);
+  if (!Number.isFinite(minTurnArc) || minTurnArc < 1.5) {
+    const fallback = CurveGenerators.dubins.sample(start, end, { tension: radius });
+    return { ...fallback, meta: { ...fallback.meta, fallback: true, transitionL: 0 } };
+  }
+
+  const L = Math.min(requestedL, minTurnArc * 0.42);
+  const dThetaTrans = L / (2 * radius); // 片側クロソイドの角度変化
+
+  const pts = [{ x: start.x, z: start.z }];
+  const joints = [{ x: start.x, z: start.z }];
+  let curX = start.x, curZ = start.z, curTh = sol.th0;
+
+  for (let i = 0; i < 3; i++) {
+    const segType = types[i];
+    const segLen = rawSegLens[i];
+
+    if (segType === 'S') {
+      const steps = Math.max(1, Math.ceil(segLen * 2));
+      for (let s = 1; s <= steps; s++) {
+        const d = (segLen * s) / steps;
+        pts.push({ x: curX + Math.cos(curTh) * d, z: curZ + Math.sin(curTh) * d });
+      }
+      curX += Math.cos(curTh) * segLen;
+      curZ += Math.sin(curTh) * segLen;
+      joints.push({ x: curX, z: curZ });
+    } else {
+      const dirSign = segType === 'L' ? 1 : -1;
+      const totalAngle = segLen / radius;
+      const innerAngle = Math.max(0.05, totalAngle - 2 * dThetaTrans);
+
+      // 1. 入口緩和（0 -> 1/r）
+      const entry = sampleClothoidSegment(curX, curZ, curTh, dirSign, radius, L, 20, false);
+      pts.push(...entry.pts);
+      curX = entry.x; curZ = entry.z; curTh = entry.th;
+      joints.push({ x: curX, z: curZ });
+
+      // 2. 中央円弧（一定曲率 1/r）
+      const arc = stepDubins(curX, curZ, curTh, innerAngle, segType, radius);
+      pts.push(...arc.pts);
+      curX = arc.x; curZ = arc.z; curTh = arc.th;
+      joints.push({ x: curX, z: curZ });
+
+      // 3. 出口緩和（1/r -> 0）
+      const exit = sampleClothoidSegment(curX, curZ, curTh, dirSign, radius, L, 20, true);
+      pts.push(...exit.pts);
+      curX = exit.x; curZ = exit.z; curTh = exit.th;
+      joints.push({ x: curX, z: curZ });
+    }
+  }
+
+  // 終点へ滑らかに着地させるための微小補正（始点・終点の角度と位置を維持）
+  const endDx = end.x - curX;
+  const endDz = end.z - curZ;
+  const endGap = Math.hypot(endDx, endDz);
+  if (endGap > 1e-6 && endGap < radius * 2.5) {
+    const n = pts.length;
+    for (let i = 1; i < n; i++) {
+      const w = i / (n - 1);
+      const smooth = w * w * (3 - 2 * w);
+      pts[i].x += endDx * smooth;
+      pts[i].z += endDz * smooth;
+    }
+  }
+  pts.push({ x: end.x, z: end.z });
+
+  return {
+    points: pts,
+    meta: {
+      kind: 'transition',
+      joints,
+      pathType: sol.type,
+      radius,
+      transitionL: L,
+      clothoidA: Math.sqrt(radius * L),
+      fallback: false
+    }
+  };
+}
+
 const CurveGenerators = {
   bezier: {
     sample(start, end, params, steps = 2000) {
@@ -353,6 +532,11 @@ const CurveGenerators = {
       pts.push({ x: end.x, z: end.z });
 
       return { points: pts, meta: { kind: 'dubins', joints, pathType: sol.type, radius: r } };
+    }
+  },
+  transition: {
+    sample(start, end, params) {
+      return buildTransitionPath(start, end, params);
     }
   }
 };
@@ -718,6 +902,36 @@ function getMinTension() {
   return MIN_TENSION[state.algo];
 }
 
+function syncTransitionUI(meta = null) {
+  const wrap = document.getElementById('transition-controls');
+  const metricSel = document.getElementById('transition-metric');
+  const valInput = document.getElementById('transition-value');
+  const valLabel = document.getElementById('transition-value-label');
+  const status = document.getElementById('transition-status');
+
+  const isTransition = state.algo === 'transition';
+  wrap.style.display = isTransition ? 'block' : 'none';
+  if (!isTransition) return;
+
+  metricSel.value = state.transitionMetric;
+  if (state.transitionMetric === 'a') {
+    valLabel.textContent = 'クロソイド定数 A';
+    valInput.value = String(Math.round(state.transitionA * 100) / 100);
+  } else {
+    valLabel.textContent = '緩和長 L';
+    valInput.value = String(Math.round(state.transitionLength * 100) / 100);
+  }
+
+  const r = Math.max(MIN_TENSION.transition, state.tension);
+  if (meta && meta.fallback) {
+    status.textContent = '近接/短弧のため Dubins にフォールバック中';
+  } else if (meta && typeof meta.transitionL === 'number') {
+    status.textContent = `有効 L=${meta.transitionL.toFixed(1)}, A=${meta.clothoidA.toFixed(1)} (r=${r.toFixed(1)})`;
+  } else {
+    status.textContent = `A = √(r·L) (r=${r.toFixed(1)})`;
+  }
+}
+
 function setTensionFromSlider(val) {
   const minVal = getMinTension();
   const parsed = Number(val);
@@ -735,9 +949,7 @@ function setTensionFromNumberInput(rawVal, { fillEmptyWithMin = false } = {}) {
   if (trimmed === '') {
     state.tension = minVal;
     slider.value = String(Math.min(Number(slider.max), minVal));
-    if (fillEmptyWithMin) {
-      numInput.value = String(minVal);
-    }
+    if (fillEmptyWithMin) numInput.value = String(minVal);
     return;
   }
 
@@ -745,27 +957,23 @@ function setTensionFromNumberInput(rawVal, { fillEmptyWithMin = false } = {}) {
   if (!Number.isFinite(parsed)) {
     state.tension = minVal;
     slider.value = String(Math.min(Number(slider.max), minVal));
-    if (fillEmptyWithMin) {
-      numInput.value = String(minVal);
-    }
+    if (fillEmptyWithMin) numInput.value = String(minVal);
     return;
   }
 
   const effective = Math.max(minVal, parsed);
   state.tension = effective;
   slider.value = String(Math.min(Number(slider.max), effective));
-  if (fillEmptyWithMin && parsed < minVal) {
-    numInput.value = String(minVal);
-  }
+  if (fillEmptyWithMin && parsed < minVal) numInput.value = String(minVal);
 }
 
 function syncAlgoControlUI() {
   const slider = document.getElementById('tension');
   const label = document.getElementById('tension-label');
   const minVal = getMinTension();
-  if (state.algo === 'dubins') {
+  if (state.algo === 'dubins' || state.algo === 'transition') {
     label.textContent = '最小旋回半径 (r)';
-    slider.min = '0.5';
+    slider.min = state.algo === 'dubins' ? '0.5' : '1';
   } else {
     label.textContent = 'ハンドル長 (緩やかさ)';
     slider.min = '1';
@@ -774,6 +982,7 @@ function syncAlgoControlUI() {
   state.tension = effective;
   slider.value = String(Math.min(Number(slider.max), effective));
   document.getElementById('tension-num').value = String(effective);
+  syncTransitionUI();
 }
 
 function render() {
@@ -796,7 +1005,14 @@ function render() {
     );
   }
 
-  const { points, meta } = CurveGenerators[state.algo].sample(state.start, state.end, { tension: state.tension });
+  const { points, meta } = CurveGenerators[state.algo].sample(state.start, state.end, {
+    tension: state.tension,
+    transitionMetric: state.transitionMetric,
+    transitionLength: state.transitionLength,
+    transitionA: state.transitionA
+  });
+  syncTransitionUI(meta);
+
   const blocks = rasterizeBlocks(points, state.connectivity);
 
   const xSplit = computeAxisSplit(blocks, 'x', state.splitOrder);
@@ -877,8 +1093,8 @@ function render() {
       ctx.moveTo(s3.x, s3.y); ctx.lineTo(s2.x, s2.y);
       ctx.stroke();
       ctx.setLineDash([]);
-    } else if (meta.kind === 'dubins' && meta.joints) {
-      ctx.fillStyle = '#fde047';
+    } else if ((meta.kind === 'dubins' || meta.kind === 'transition') && meta.joints) {
+      ctx.fillStyle = meta.kind === 'transition' ? '#34d399' : '#fde047';
       for (let i = 1; i < meta.joints.length - 1; i++) {
         const j = worldToScreen(meta.joints[i].x, meta.joints[i].z);
         ctx.beginPath();
@@ -1063,6 +1279,7 @@ function syncUIFromState() {
   document.getElementById('end-angle').value = Math.round(state.end.angle);
   document.getElementById('tension-num').value = String(state.tension);
   document.getElementById('tension').value = String(Math.min(Number(document.getElementById('tension').max), state.tension));
+  syncTransitionUI();
 }
 
 function hideContextMenu() {
@@ -1324,7 +1541,35 @@ document.getElementById('end-angle').addEventListener('input', () => {
 
 document.getElementById('algo-select').addEventListener('input', () => {
   state.algo = document.getElementById('algo-select').value;
+  if (state.algo === 'transition' && state.tension < DEFAULT_TENSION.transition) {
+    state.tension = DEFAULT_TENSION.transition;
+  }
   syncAlgoControlUI();
+  render();
+});
+
+document.getElementById('transition-metric').addEventListener('input', (e) => {
+  state.transitionMetric = e.target.value;
+  const r = Math.max(MIN_TENSION.transition, state.tension);
+  if (state.transitionMetric === 'a') {
+    state.transitionA = Math.sqrt(r * Math.max(0, state.transitionLength));
+  } else {
+    state.transitionLength = (state.transitionA * state.transitionA) / r;
+  }
+  syncTransitionUI();
+  render();
+});
+
+document.getElementById('transition-value').addEventListener('input', (e) => {
+  const val = Math.max(0, Number(e.target.value) || 0);
+  const r = Math.max(MIN_TENSION.transition, state.tension);
+  if (state.transitionMetric === 'a') {
+    state.transitionA = val;
+    state.transitionLength = (val * val) / r;
+  } else {
+    state.transitionLength = val;
+    state.transitionA = Math.sqrt(r * val);
+  }
   render();
 });
 
@@ -1346,8 +1591,11 @@ tensionNumEl.addEventListener('blur', (e) => {
 document.getElementById('tension-reset').addEventListener('click', () => {
   const def = DEFAULT_TENSION[state.algo];
   state.tension = def;
+  state.transitionLength = 6;
+  state.transitionA = Math.sqrt(def * 6);
   document.getElementById('tension-num').value = String(def);
   document.getElementById('tension').value = String(Math.min(Number(document.getElementById('tension').max), def));
+  syncTransitionUI();
   render();
 });
 
