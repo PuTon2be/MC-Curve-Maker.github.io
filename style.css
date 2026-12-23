@@ -304,8 +304,8 @@ canvas {
   color: #fbbf24;
 }
 
-/* スマホ縦画面（横画面かつ高さ500px以下は除外） */
-@media (max-width: 768px) and (not ((max-height: 500px) and (orientation: landscape))) {
+/* スマホ縦画面（横画面かつ高さ540px以下は除外） */
+@media (max-width: 768px) and (not ((max-height: 540px) and (orientation: landscape))) {
   body {
     flex-direction: column;
   }
@@ -433,7 +433,6 @@ canvas {
     height: 100dvh;
   }
 
-  /* 畳んだときは左上の小さいチップだけにして、灰色の縦帯を消す */
   body.sidebar-collapsed #canvas-container {
     position: fixed;
     inset: 0;
