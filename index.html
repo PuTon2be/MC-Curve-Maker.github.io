@@ -336,69 +336,28 @@ function getEffectiveTransitionLength(radius, params) {
   return Math.max(0, Number(params.transitionLength) || 0);
 }
 
-function sampleClothoidSegment(x0, z0, th0, dirSign, radius, L, steps = 24, reverse = false) {
-  // dirSign: +1 for L (left), -1 for R (right)
-  // 曲率が 0 -> 1/radius まで線形変化する緩和曲線（ローカル座標系で積分）
+function integrateClothoid(x0, z0, th0, dirSign, kStart, kEnd, length, steps = 24) {
   const pts = [];
-  const kMax = 1 / Math.max(MIN_TENSION.dubins, radius);
-  const safeL = Math.max(0.001, L);
-  const local = [{ s: 0, x: 0, z: 0, th: 0 }];
+  const safeL = Math.max(0.001, length);
+  const ds = safeL / steps;
+  let cx = x0, cz = z0, cth = th0;
 
-  let lx = 0, lz = 0, lth = 0;
   for (let i = 1; i <= steps; i++) {
-    const ds = safeL / steps;
-    const sMid = ((i - 0.5) * ds);
-    const kappa = dirSign * kMax * (sMid / safeL);
-    lth += kappa * ds;
-    lx += Math.cos(lth) * ds;
-    lz += Math.sin(lth) * ds;
-    local.push({ s: i * ds, x: lx, z: lz, th: lth });
+    const tMid = (i - 0.5) / steps;
+    const kappa = dirSign * (kStart + (kEnd - kStart) * tMid);
+    cth += kappa * ds;
+    cx += Math.cos(cth) * ds;
+    cz += Math.sin(cth) * ds;
+    pts.push({ x: cx, z: cz });
   }
-
-  const endLocal = local[local.length - 1];
-  const cos0 = Math.cos(th0), sin0 = Math.sin(th0);
-
-  if (!reverse) {
-    for (let i = 1; i < local.length; i++) {
-      const p = local[i];
-      pts.push({
-        x: x0 + p.x * cos0 - p.z * sin0,
-        z: z0 + p.x * sin0 + p.z * cos0
-      });
-    }
-    return {
-      x: x0 + endLocal.x * cos0 - endLocal.z * sin0,
-      z: z0 + endLocal.x * sin0 + endLocal.z * cos0,
-      th: th0 + endLocal.th,
-      pts
-    };
-  }
-
-  // 逆向き（円弧 -> 直線へ曲率を 1/radius -> 0 に戻す）
-  const invTh = th0 + Math.PI - endLocal.th;
-  const cosI = Math.cos(invTh), sinI = Math.sin(invTh);
-  for (let i = local.length - 2; i >= 0; i--) {
-    const p = local[i];
-    const rx = endLocal.x - p.x;
-    const rz = endLocal.z - p.z;
-    pts.push({
-      x: x0 + rx * cosI - rz * sinI,
-      z: z0 + rx * sinI + rz * cosI
-    });
-  }
-  return {
-    x: x0 + endLocal.x * cosI - endLocal.z * sinI,
-    z: z0 + endLocal.x * sinI + endLocal.z * cosI,
-    th: th0 + endLocal.th,
-    pts
-  };
+  return { x: cx, z: cz, th: cth, pts };
 }
 
 function buildTransitionPath(start, end, params) {
   const radius = Math.max(MIN_TENSION.transition, params.tension);
   const sol = solveDubins(start, end, radius);
   const types = sol.type.split('');
-  const rawSegLens = sol.lengths.map((len, i) => (types[i] === 'S' ? len * radius : len * radius));
+  const rawSegLens = sol.lengths.map((len) => len * radius);
 
   const requestedL = getEffectiveTransitionLength(radius, params);
   if (requestedL <= 0.05 || sol.type === 'S') {
@@ -406,7 +365,6 @@ function buildTransitionPath(start, end, params) {
     return { ...fallback, meta: { ...fallback.meta, fallback: true, transitionL: 0 } };
   }
 
-  // 旋回区間（L/R）の弧長に収まるように緩和長をクランプ
   const turnArcLengths = types.map((t, i) => (t === 'L' || t === 'R') ? rawSegLens[i] : Infinity);
   const minTurnArc = Math.min(...turnArcLengths);
   if (!Number.isFinite(minTurnArc) || minTurnArc < 1.5) {
@@ -415,7 +373,8 @@ function buildTransitionPath(start, end, params) {
   }
 
   const L = Math.min(requestedL, minTurnArc * 0.42);
-  const dThetaTrans = L / (2 * radius); // 片側クロソイドの角度変化
+  const kMax = 1 / radius;
+  const dThetaTrans = L * kMax; // 入口(L/2r) + 出口(L/2r)
 
   const pts = [{ x: start.x, z: start.z }];
   const joints = [{ x: start.x, z: start.z }];
@@ -437,42 +396,58 @@ function buildTransitionPath(start, end, params) {
     } else {
       const dirSign = segType === 'L' ? 1 : -1;
       const totalAngle = segLen / radius;
-      const innerAngle = Math.max(0.05, totalAngle - 2 * dThetaTrans);
+      const innerAngle = Math.max(0, totalAngle - dThetaTrans);
 
-      // 1. 入口緩和（0 -> 1/r）
-      const entry = sampleClothoidSegment(curX, curZ, curTh, dirSign, radius, L, 20, false);
+      const entry = integrateClothoid(curX, curZ, curTh, dirSign, 0, kMax, L * 0.5, 16);
       pts.push(...entry.pts);
       curX = entry.x; curZ = entry.z; curTh = entry.th;
       joints.push({ x: curX, z: curZ });
 
-      // 2. 中央円弧（一定曲率 1/r）
-      const arc = stepDubins(curX, curZ, curTh, innerAngle, segType, radius);
-      pts.push(...arc.pts);
-      curX = arc.x; curZ = arc.z; curTh = arc.th;
-      joints.push({ x: curX, z: curZ });
+      if (innerAngle > 1e-4) {
+        const arc = stepDubins(curX, curZ, curTh, innerAngle, segType, radius);
+        pts.push(...arc.pts);
+        curX = arc.x; curZ = arc.z; curTh = arc.th;
+        joints.push({ x: curX, z: curZ });
+      }
 
-      // 3. 出口緩和（1/r -> 0）
-      const exit = sampleClothoidSegment(curX, curZ, curTh, dirSign, radius, L, 20, true);
+      const exit = integrateClothoid(curX, curZ, curTh, dirSign, kMax, 0, L * 0.5, 16);
       pts.push(...exit.pts);
       curX = exit.x; curZ = exit.z; curTh = exit.th;
       joints.push({ x: curX, z: curZ });
     }
   }
 
-  // 終点へ滑らかに着地させるための微小補正（始点・終点の角度と位置を維持）
-  const endDx = end.x - curX;
-  const endDz = end.z - curZ;
-  const endGap = Math.hypot(endDx, endDz);
-  if (endGap > 1e-6 && endGap < radius * 2.5) {
-    const n = pts.length;
+  // 始点(0)を固定したまま、終点(n-1)を end へ一致させるドリフト除去
+const lastPt = pts[pts.length - 1];
+  const errX = end.x - lastPt.x;
+  const errZ = end.z - lastPt.z;
+  const n = pts.length;
+  if (n > 1 && (Math.abs(errX) > 1e-9 || Math.abs(errZ) > 1e-9)) {
     for (let i = 1; i < n; i++) {
       const w = i / (n - 1);
-      const smooth = w * w * (3 - 2 * w);
-      pts[i].x += endDx * smooth;
-      pts[i].z += endDz * smooth;
+      pts[i].x += errX * w;
+      pts[i].z += errZ * w;
+    }
+    // joints も各点に最も近い pts のインデックス比率で補正する
+    let searchIdx = 0;
+    for (let k = 1; k < joints.length; k++) {
+      const j = joints[k];
+      let bestIdx = searchIdx;
+      let bestDist = Infinity;
+      for (let i = searchIdx; i < n; i++) {
+        const d = Math.hypot(pts[i].x - j.x, pts[i].z - j.z);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = i;
+        }
+      }
+      const w = bestIdx / (n - 1);
+      j.x += errX * w;
+      j.z += errZ * w;
+      searchIdx = bestIdx;
     }
   }
-  pts.push({ x: end.x, z: end.z });
+  pts[n - 1] = { x: end.x, z: end.z };
 
   return {
     points: pts,
@@ -1093,13 +1068,14 @@ function render() {
       ctx.moveTo(s3.x, s3.y); ctx.lineTo(s2.x, s2.y);
       ctx.stroke();
       ctx.setLineDash([]);
-    } else if ((meta.kind === 'dubins' || meta.kind === 'transition') && meta.joints) {
-      ctx.fillStyle = meta.kind === 'transition' ? '#34d399' : '#fde047';
+    } else if ((meta.kind === 'dubins' || meta.kind === 'transition') && meta.joints && state.cam.zoom >= 8) {
+      ctx.strokeStyle = meta.kind === 'transition' ? '#fde047' : '#facc15';
+      ctx.lineWidth = 1.5;
       for (let i = 1; i < meta.joints.length - 1; i++) {
         const j = worldToScreen(meta.joints[i].x, meta.joints[i].z);
         ctx.beginPath();
         ctx.arc(j.x, j.y, 4, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.stroke();
       }
     }
   }
