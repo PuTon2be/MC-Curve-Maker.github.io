@@ -376,9 +376,38 @@ canvas {
     display: inline-block;
   }
 
+  /* 畳んだときはタイトル＋ボタンだけの小さな灰色の箱にしてCanvasを全面表示 */
+  body.sidebar-collapsed #canvas-container {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100dvh;
+    flex: none;
+  }
+
   body.sidebar-collapsed #sidebar {
+    position: fixed;
+    top: max(28px, calc(OVERLAY_TOP_FALLBACK + env(safe-area-inset-top)));
+    top: max(28px, calc(22px + env(safe-area-inset-top)));
+    left: max(40px, calc(32px + env(safe-area-inset-left)));
     width: auto;
-    padding: 8px max(10px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+    height: auto;
+    max-height: none;
+    overflow: visible;
+    padding: 6px 10px;
+    gap: 0;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+    z-index: 25;
+  }
+
+  body.sidebar-collapsed #sidebar .sidebar-header {
+    gap: 10px;
+  }
+
+  body.sidebar-collapsed #sidebar .hint {
+    display: none;
   }
 
   body.sidebar-collapsed #sidebar > :not(.sidebar-header) {
