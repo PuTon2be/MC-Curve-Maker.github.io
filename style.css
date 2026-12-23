@@ -368,12 +368,13 @@ canvas {
 
   #sidebar {
     order: -1;
-    width: min(240px, 30vw);
+    width: min(290px, 38vw);
     height: 100dvh;
     max-height: 100dvh;
     padding: 10px max(10px, env(safe-area-inset-right)) 10px max(10px, env(safe-area-inset-left));
     gap: 8px;
     align-items: stretch;
+    overflow-x: hidden;
   }
 
   #sidebar .sidebar-header {
@@ -397,34 +398,48 @@ canvas {
 
   #sidebar .section {
     width: 100%;
+    min-width: 0;
     padding: 9px 10px;
   }
 
   #sidebar .row {
     width: 100%;
+    min-width: 0;
     gap: 6px;
   }
 
   #sidebar label {
-    flex: 0 0 auto;
-    min-width: 52px;
+    flex: 1 1 auto;
+    min-width: 0;
   }
 
-  #sidebar input[type="number"],
+  #sidebar input[type="number"] {
+    flex: 0 0 64px;
+    width: 64px;
+    min-width: 0;
+  }
+
   #sidebar select {
     flex: 1 1 0;
-    width: 100%;
+    width: auto;
     min-width: 0;
+  }
+
+  #sidebar button {
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   #sidebar .row > button,
   #sidebar .mode-btn {
     flex: 1 1 0;
     min-width: 0;
+    white-space: normal;
   }
 
   #sidebar .split-box {
     width: 100%;
+    min-width: 0;
   }
 
   #canvas-container {
