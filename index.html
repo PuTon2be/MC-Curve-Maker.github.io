@@ -184,7 +184,7 @@ const state = {
   keyPathCursor: null,
   selectedCell: null,
   tension: DEFAULT_TENSION.bezier,
-  transitionMetric: 'length', // 'length' | 'a'
+  transitionMetric: 'length',
   transitionLength: 6,
   transitionA: Math.sqrt(12 * 6),
   connectivity: 'orthogonal',
@@ -374,7 +374,7 @@ function buildTransitionPath(start, end, params) {
 
   const L = Math.min(requestedL, minTurnArc * 0.42);
   const kMax = 1 / radius;
-  const dThetaTrans = L * kMax; // 入口(L/2r) + 出口(L/2r)
+  const dThetaTrans = L * kMax;
 
   const pts = [{ x: start.x, z: start.z }];
   const joints = [{ x: start.x, z: start.z }];
@@ -417,8 +417,7 @@ function buildTransitionPath(start, end, params) {
     }
   }
 
-  // 始点(0)を固定したまま、終点(n-1)を end へ一致させるドリフト除去
-const lastPt = pts[pts.length - 1];
+  const lastPt = pts[pts.length - 1];
   const errX = end.x - lastPt.x;
   const errZ = end.z - lastPt.z;
   const n = pts.length;
@@ -428,7 +427,6 @@ const lastPt = pts[pts.length - 1];
       pts[i].x += errX * w;
       pts[i].z += errZ * w;
     }
-    // joints も各点に最も近い pts のインデックス比率で補正する
     let searchIdx = 0;
     for (let k = 1; k < joints.length; k++) {
       const j = joints[k];
@@ -655,6 +653,103 @@ function toVertexAdjacentBlocks(orthoBlocks) {
   return result;
 }
 
+// グリッド近傍で「1マスだけ突出した耳（Z/Xの極値）」を削り、連結性を維持する
+function smoothShortSpikes(blocks, mode = 'orthogonal') {
+  if (blocks.length <= 4) return blocks;
+
+  const startKey = `${blocks[0].x},${blocks[0].z}`;
+  const endKey   = `${blocks[blocks.length - 1].x},${blocks[blocks.length - 1].z}`;
+
+  const isAdjacent = (a, b) => {
+    const dx = Math.abs(a.x - b.x);
+    const dz = Math.abs(a.z - b.z);
+    if (mode === 'vertex') return Math.max(dx, dz) === 1 && (dx + dz) > 0;
+    return dx + dz === 1;
+  };
+
+  let cur = blocks.slice();
+
+  for (let pass = 0; pass < 4; pass++) {
+    const set = new Set(cur.map(b => `${b.x},${b.z}`));
+    const has = (x, z) => set.has(`${x},${z}`);
+
+    // 除去候補を収集（同時削除による途切れを防ぐため1マスずつ検証）
+    const toRemove = new Set();
+
+    for (let i = 1; i < cur.length - 1; i++) {
+      const b = cur[i];
+      const key = `${b.x},${b.z}`;
+      if (key === startKey || key === endKey) continue;
+
+      const { x, z } = b;
+
+      // Z軸方向の1マス耳（例: 画像の頂点で上側へ1マス飛び出しているブロック）
+      const zMinSpike =
+        !has(x, z - 1) &&
+        has(x, z + 1) &&
+        (has(x - 1, z) || has(x - 1, z + 1)) &&
+        (has(x + 1, z) || has(x + 1, z + 1));
+
+      const zMaxSpike =
+        !has(x, z + 1) &&
+        has(x, z - 1) &&
+        (has(x - 1, z) || has(x - 1, z - 1)) &&
+        (has(x + 1, z) || has(x + 1, z - 1));
+
+      // X軸方向の1マス耳
+      const xMinSpike =
+        !has(x - 1, z) &&
+        has(x + 1, z) &&
+        (has(x, z - 1) || has(x + 1, z - 1)) &&
+        (has(x, z + 1) || has(x + 1, z + 1));
+
+      const xMaxSpike =
+        !has(x + 1, z) &&
+        has(x - 1, z) &&
+        (has(x, z - 1) || has(x - 1, z - 1)) &&
+        (has(x, z + 1) || has(x - 1, z + 1));
+
+      if (zMinSpike || zMaxSpike || xMinSpike || xMaxSpike) {
+        const prev = cur[i - 1];
+        const aft  = cur[i + 1];
+        if (isAdjacent(prev, aft)) {
+          toRemove.add(key);
+        }
+      }
+    }
+
+    if (toRemove.size === 0) break;
+
+    const next = [];
+    for (let i = 0; i < cur.length; i++) {
+      const b = cur[i];
+      const key = `${b.x},${b.z}`;
+      if (toRemove.has(key)) {
+        const prevKept = next.length > 0 ? next[next.length - 1] : null;
+        const nextCand = cur[i + 1] || null;
+        if (prevKept && nextCand && isAdjacent(prevKept, nextCand)) {
+          continue;
+        }
+      }
+      next.push(b);
+    }
+
+    // 重複除去
+    const dedup = [];
+    const seen = new Set();
+    for (const b of next) {
+      const k = `${b.x},${b.z}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        dedup.push(b);
+      }
+    }
+    cur = dedup;
+  }
+
+  return cur;
+}
+
 function rasterizeBlocks(points, mode = 'orthogonal') {
   const blocks = [];
   const seen = new Set();
@@ -728,10 +823,8 @@ function rasterizeBlocks(points, mode = 'orthogonal') {
     prev = curr;
   }
 
-  if (mode === 'vertex') {
-    return toVertexAdjacentBlocks(blocks);
-  }
-  return blocks;
+  const base = mode === 'vertex' ? toVertexAdjacentBlocks(blocks) : blocks;
+  return smoothShortSpikes(base, mode);
 }
 
 function rasterizeLineSegment(x0, z0, x1, z1, targetSet) {
@@ -1769,12 +1862,10 @@ canvas.addEventListener('pointermove', (e) => {
   } else if (dragMode === 'start') {
     state.start.x = Math.round(world.x);
     state.start.z = Math.round(world.z);
-    if (state.autoCenter) moveCameraToMidpoint();
     syncUIFromState();
   } else if (dragMode === 'end') {
     state.end.x = Math.round(world.x);
     state.end.z = Math.round(world.z);
-    if (state.autoCenter) moveCameraToMidpoint();
     syncUIFromState();
   } else if (dragMode === 'start-angle') {
     const rad = Math.atan2(state.start.z - world.z, state.start.x - world.x);
